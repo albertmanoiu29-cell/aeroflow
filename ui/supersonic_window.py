@@ -245,6 +245,10 @@ class SupersonicWindow(QMainWindow):
             self.cmap.addItem(c)
         self.cmap.currentTextChanged.connect(self.view.set_colormap)
         disp.add(labeled_row("Mach colours", self.cmap))
+        from config.theme import CVD_SAFE
+
+        if CVD_SAFE:                                  # Preferences: Accessibility, colour-blind safe
+            self.cmap.setCurrentText("cividis")
         grid = QGridLayout()
         self.t_sonic = ToggleSwitch("Sonic line", True, "White contour where the local Mach number is 1")
         self.t_shock = ToggleSwitch("Shock cells", False, "Highlight cells detected inside shock waves")

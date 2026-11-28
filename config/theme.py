@@ -125,9 +125,52 @@ def _with_accent(base: Palette, light: bool, name: str) -> Palette:
     return _replace(base, cyan=a, cyan_hi=mix(a, "#FFFFFF", 0.22), sky=mix(a, "#000000", 0.12))
 
 
+# --- Accessibility (Preferences ▸ Accessibility; read before the UI is built) -------------------------------
+COLOUR_VISION_MODES = ("Standard colours", "Colour-blind safe (Okabe-Ito)", "High contrast")
+TEXT_SIZES = ((1.0, "Normal"), (1.15, "Large"), (1.3, "Larger"), (1.5, "Largest"))
+
+
+def accessibility() -> dict:
+    """Saved accessibility settings: colour vision mode, text scale and the strong focus outline."""
+    try:
+        mode = str(_settings_value("ui/colour_vision", COLOUR_VISION_MODES[0]))
+        text = float(_settings_value("ui/text_scale", 1.0) or 1.0)
+        ring = _settings_value("ui/focus_ring", True)
+        ring = ring if isinstance(ring, bool) else str(ring).lower() not in ("false", "0")
+        return {"colour_vision": mode if mode in COLOUR_VISION_MODES else COLOUR_VISION_MODES[0],
+                "text_scale": min(max(text, 0.9), 2.0), "focus_ring": ring}
+    except Exception:  # noqa: BLE001
+        return {"colour_vision": COLOUR_VISION_MODES[0], "text_scale": 1.0, "focus_ring": True}
+
+
+def _with_access(base: Palette, light: bool, mode: str) -> Palette:
+    """Colour-blind-safe series and status colours (Okabe & Ito), or a high-contrast palette."""
+    from dataclasses import replace as _replace
+
+    if mode == COLOUR_VISION_MODES[1]:
+        if light:
+            return _replace(base, cyan="#0072B2", cyan_hi="#2A8BC6", sky="#00639C", indigo="#CC79A7",
+                            success="#009E73", warning="#B8860B", danger="#D55E00")
+        return _replace(base, cyan="#56B4E9", cyan_hi="#7CC6EF", sky="#3FA2DB", indigo="#CC79A7",
+                        success="#2EC49A", warning="#F0E442", danger="#E69F00", on_accent="#0B0D10")
+    if mode == COLOUR_VISION_MODES[2]:
+        if light:
+            return _replace(base, text="#000000", text_muted="#2B2F36", text_dim="#41464F", border="#8A919C",
+                            border_strong="#5C636E", bg_deep="#FFFFFF")
+        return _replace(base, text="#FFFFFF", text_muted="#D6DAE0", text_dim="#B3B9C2", border="#4A515C",
+                        border_strong="#7A828E", bg="#000000", bg_deep="#000000", surface="#0C0E11",
+                        surface_alt="#0A0B0E")
+    return base
+
+
 IS_LIGHT: Final[bool] = appearance()[0] == "light"
 ACCENT: Final[str] = accent_name()
-PALETTE: Final[Palette] = _with_accent(LIGHT_PALETTE if IS_LIGHT else Palette(), IS_LIGHT, ACCENT)
+ACCESS: Final[dict] = accessibility()
+PALETTE: Final[Palette] = _with_access(_with_accent(LIGHT_PALETTE if IS_LIGHT else Palette(), IS_LIGHT, ACCENT),
+                                       IS_LIGHT, ACCESS["colour_vision"])
+#: Colour-blind-safe mode: perceptually uniform maps that stay readable with any colour vision.
+CVD_SAFE: Final[bool] = ACCESS["colour_vision"] == COLOUR_VISION_MODES[1]
+SEQUENTIAL_CMAP: Final[str] = "cividis" if CVD_SAFE else "turbo"
 
 # --- Viewport / scene colours ---------------------------------------------
 CFD_BACKGROUND_BOTTOM: Final[str] = PALETTE.viewport_bottom
@@ -598,6 +641,23 @@ QDialogButtonBox QPushButton { min-width: 84px; }
 """
 
 
+def _accessible_qss(qss: str) -> str:
+    """Scale every font size by the text-size setting and add a strong keyboard-focus outline."""
+    import re as _re
+
+    f = ACCESS["text_scale"]
+    if abs(f - 1.0) > 1e-3:
+        qss = _re.sub(r"font-size:\s*(\d+)px", lambda m: f"font-size: {round(int(m.group(1)) * f)}px", qss)
+    if ACCESS["focus_ring"]:
+        c = PALETTE.cyan
+        qss += ("\nQPushButton:focus, QToolButton:focus, QComboBox:focus, QAbstractSpinBox:focus, QLineEdit:focus, "
+                "QPlainTextEdit:focus, QTextEdit:focus, QCheckBox:focus, QRadioButton:focus, QSlider:focus, "
+                "QListWidget:focus, QTableWidget:focus, QTreeView:focus, QTabBar:focus "
+                f"{{ outline: none; border: 2px solid {c}; }}\n"
+                "QCheckBox:focus, QRadioButton:focus { border-radius: 4px; }\n")
+    return qss
+
+
 def build_stylesheet(assets: Optional[dict[str, str]] = None) -> str:
     """Render the complete QSS stylesheet.
 
@@ -623,7 +683,8 @@ def build_stylesheet(assets: Optional[dict[str, str]] = None) -> str:
     tokens["glass_border"] = rgba("#0F172A" if IS_LIGHT else "#FFFFFF", 0.10)
     for key, path in assets.items():
         tokens[f"asset_{key}"] = path
-    return Template(_QSS_TEMPLATE).substitute(tokens)
+    qss = Template(_QSS_TEMPLATE).substitute(tokens)
+    return _accessible_qss(qss)
 
 
 def build_palette() -> QPalette:
@@ -653,7 +714,7 @@ def apply_theme(app: QApplication) -> None:
     """
     app.setStyle("Fusion")
     app.setPalette(build_palette())
-    app.setFont(ui_font(13))
+    app.setFont(ui_font(round(13 * ACCESS["text_scale"])))
     app.setStyleSheet(build_stylesheet())
 
 

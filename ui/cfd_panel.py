@@ -689,6 +689,12 @@ class CFDPanel(QWidget):
             self.cmap.addItem(c)
         self.cmap.currentIndexChanged.connect(self._visual_changed)
         card.add(labeled_row("Colour map", self.cmap))
+        from config.theme import CVD_SAFE
+
+        if CVD_SAFE:                                  # Preferences: Accessibility, colour-blind safe
+            self.cmap.blockSignals(True)              # (the panel is still being built: no change event)
+            self.cmap.setCurrentText("cividis")
+            self.cmap.blockSignals(False)
         self.t_lock = ToggleSwitch("Lock colour ranges", d.lock_ranges,
                                    "Keep the current colour scales for new results and settings, so two runs (e.g. "
                                    "two angles of attack) are compared on the same scale")

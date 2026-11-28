@@ -170,3 +170,40 @@ def test_window_recorder_writes_title_card_and_frames(tmp_path: Path) -> None:
     frames = iio.imread(out, index=None)
     assert len(frames) >= 5 + 5                                       # 0.5 s of card + 0.5 s of recording
     lbl.close()
+
+
+def test_accessibility_palettes_and_text_scale(monkeypatch: pytest.MonkeyPatch) -> None:
+    from config import theme
+
+    base = theme.Palette()
+    cvd = theme._with_access(base, False, theme.COLOUR_VISION_MODES[1])
+    assert (cvd.success, cvd.danger, cvd.indigo) == ("#2EC49A", "#E69F00", "#CC79A7")      # Okabe-Ito family
+    hc = theme._with_access(base, False, theme.COLOUR_VISION_MODES[2])
+    assert hc.text == "#FFFFFF" and hc.bg == "#000000"
+    assert theme._with_access(base, False, theme.COLOUR_VISION_MODES[0]) == base
+    monkeypatch.setitem(theme.ACCESS, "text_scale", 1.5)
+    monkeypatch.setitem(theme.ACCESS, "focus_ring", True)
+    qss = theme._accessible_qss("QLabel { font-size: 12px; } QWidget { font-size: 10px; }")
+    assert "font-size: 18px" in qss and "font-size: 15px" in qss and "QTabBar:focus" in qss
+
+
+def test_accessible_names_from_labels() -> None:
+    from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QFormLayout, QPushButton, QWidget
+
+    app = QApplication.instance() or QApplication([])
+    from ui.accessibility import first_focusable, name_controls
+    from ui.cfd_panel import labeled_row
+
+    w = QWidget()
+    form = QFormLayout(w)
+    a, b, c = QDoubleSpinBox(), QDoubleSpinBox(), QPushButton()
+    c.setToolTip("Reset the view")
+    form.addRow("Speed:", a)
+    form.addRow(labeled_row("Altitude", b))
+    form.addRow(c)
+    assert name_controls(w) == 3
+    assert (a.accessibleName(), b.accessibleName(), c.accessibleName()) == ("Speed", "Altitude", "Reset the view")
+    w.show()
+    assert first_focusable(w) is a
+    w.close()
+    del app

@@ -24,7 +24,7 @@ import pyqtgraph as pg
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from config.theme import IS_LIGHT, PALETTE, make_section_label, mono_font, ui_font
+from config.theme import IS_LIGHT, PALETTE, make_section_label, mono_font, ui_font, CVD_SAFE
 from core.results import ChordCp, PolarData
 
 log = logging.getLogger("aeroflow.viz.charts")
@@ -345,7 +345,7 @@ class PolarCharts(QWidget):
             _show_empty(plot, hint, xr, yr)
 
     #: Colours of pinned reference polars (drawn dashed and faded under the current polar).
-    REF_COLORS = ("#F472B6", "#A3E635", "#FB923C", "#C4B5FD")
+    REF_COLORS = ("#F472B6", "#A3E635", "#FB923C", "#C4B5FD") if not CVD_SAFE else         ("#E69F00", "#009E73", "#CC79A7", "#0072B2")
 
     def set_references(self, refs: list[tuple[str, PolarData]]) -> None:
         """Overlay pinned polars ``[(label, polar), …]`` as dashed curves for comparison."""
@@ -375,7 +375,7 @@ class PolarCharts(QWidget):
             self._show_all_empty()
 
     #: Marker colours of imported experimental data sets.
-    EXP_COLORS = ("#FDE047", "#F87171", "#34D399", "#60A5FA")
+    EXP_COLORS = ("#FDE047", "#F87171", "#34D399", "#60A5FA") if not CVD_SAFE else         ("#F5F5F5", "#E69F00", "#009E73", "#CC79A7")
     EXP_SYMBOLS = ("s", "t", "d", "o")
 
     def set_experimental(self, sets: list) -> None:

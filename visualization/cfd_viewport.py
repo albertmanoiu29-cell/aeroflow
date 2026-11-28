@@ -38,6 +38,7 @@ from config import units
 from config.settings import (
     PARAM_LIMITS, SUPPORTED_MESH_EXTENSIONS, IsoField, ScalarField, SeedShape, SliceAxis,
 )
+from config.theme import SEQUENTIAL_CMAP
 from config.theme import (
     CFD_BACKGROUND_BOTTOM, CFD_BACKGROUND_TOP, PALETTE, hex_to_rgb01, make_icon, mono_font, set_property,
 )
@@ -740,7 +741,7 @@ class CFDViewport(QWidget):
             def mach() -> tuple[float, float]:
                 v = vals("Mach")
                 return (0.0, max(float(np.percentile(v, 99.5)) if v.size else 1.0, 0.05))
-            return "Mach", "turbo", self._lock("Mach", mach), "Mach"
+            return "Mach", SEQUENTIAL_CMAP, self._lock("Mach", mach), "Mach"
         if field is ScalarField.PRESSURE and "Cp" in pd:
             return "Cp", CP_CMAP, self._lock("Cp", lambda: cp_clim(vals("Cp"))), "Cp"
         if field is ScalarField.VORTICITY and "vorticity_mag" in pd:
@@ -830,7 +831,7 @@ class CFDViewport(QWidget):
             vals = np.asarray(poly.point_data[scalar], dtype=float)
             hi = float(np.percentile(vals[np.isfinite(vals)], 99.0)) if np.isfinite(vals).any() else 1.0
             self.plotter.add_mesh(poly, name=ACTOR_GEOMETRY, scalars=scalar,
-                                  cmap="viridis" if scalar == "Cf" else "turbo",
+                                  cmap="viridis" if scalar == "Cf" else SEQUENTIAL_CMAP,
                                   clim=self._lock(f"{scalar}_surface", lambda: (0.0, max(hi, 1e-9))),
                                   smooth_shading=False, interpolation="phong", specular=0.35, specular_power=30,
                                   scalar_bar_args=self._bar_args(BAR_CF if scalar == "Cf" else BAR_YPLUS, 0)

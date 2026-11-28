@@ -77,6 +77,9 @@ class NavRail(QToolBar):
         btn = self.widgetForAction(act)
         if isinstance(btn, QToolButton):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)       # reachable with Tab / F6, Space activates
+            btn.setAccessibleName(item.label)
+            btn.setAccessibleDescription(item.tip)
         self.actions_by_key[item.key] = act
 
     def set_current(self, key: str) -> None:

@@ -212,6 +212,10 @@ class FlowLabPanel(QWidget):
             self.cmap.addItem(c)
         self.cmap.currentTextChanged.connect(self.view.set_colormap)
         card.add(labeled_row("Speed colours", self.cmap))
+        from config.theme import CVD_SAFE
+
+        if CVD_SAFE:                                  # Preferences: Accessibility, colour-blind safe
+            self.cmap.setCurrentText("cividis")
         grid = QGridLayout()
         self.t_smoke = ToggleSwitch("Smoke overlay", False,
                                     "White smoke streaks from an inlet rake drawn over the field "

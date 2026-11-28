@@ -75,7 +75,8 @@ class PreferencesDialog(QDialog):
         self.pages = QStackedWidget()
         for name, icon, page in (("Appearance", "sun", self._appearance(theme, scale)),
                                  ("Start-up", "home", self._startup(st)),
-                                 ("Performance", "bolt", self._performance())):
+                                 ("Performance", "bolt", self._performance()),
+                                 ("Accessibility", "keyboard", self._accessibility())):
             self.nav.addItem(name)
             self.nav.item(self.nav.count() - 1).setIcon(make_icon(icon, 16))
             self.pages.addWidget(page)
@@ -226,7 +227,50 @@ class PreferencesDialog(QDialog):
         lay.addStretch(1)
         return w
 
+    def _accessibility(self) -> QWidget:
+        from config.theme import ACCESS, COLOUR_VISION_MODES, TEXT_SIZES
+
+        w, lay = self._page("Accessibility", "Colours for every kind of colour vision, larger text and a clear "
+                                             "keyboard focus. Applies after a restart.")
+        self.cvd = QComboBox()
+        self.cvd.addItems(list(COLOUR_VISION_MODES))
+        self.cvd.setCurrentText(ACCESS["colour_vision"])
+        self.cvd.setToolTip("Colour-blind safe: the Okabe-Ito colours for chart series and status, and the cividis "
+                            "colour map in the flow views. High contrast: brighter text and borders on black.")
+        self.cvd.setMaximumWidth(320)
+        self.text_size = QComboBox()
+        for f, name in TEXT_SIZES:
+            self.text_size.addItem(f"{name} ({f * 100:.0f} %)", f)
+        self.text_size.setCurrentIndex(min(range(len(TEXT_SIZES)),
+                                           key=lambda k: abs(TEXT_SIZES[k][0] - ACCESS["text_scale"])))
+        self.text_size.setToolTip("Larger text without enlarging the rest of the interface (Appearance: "
+                                  "Interface size enlarges everything)")
+        self.text_size.setMaximumWidth(320)
+        self.t_focus = ToggleSwitch("Show a strong outline around the control that has the keyboard focus",
+                                    ACCESS["focus_ring"])
+        keys = QLabel("Keyboard: Tab / Shift+Tab move between controls, F6 / Shift+F6 between the panels of the main "
+                      "window (rail, controls, view, analysis), Space or Enter press a button, the arrow keys change "
+                      "a value, Esc closes a tool window, Ctrl+K searches every command. Inputs carry their labels "
+                      "for screen readers (Narrator, NVDA).")
+        keys.setWordWrap(True)
+        keys.setProperty("role", "muted")
+        lay.addWidget(make_section_label("Colour vision"))
+        lay.addWidget(self.cvd)
+        lay.addWidget(make_section_label("Text size"))
+        lay.addWidget(self.text_size)
+        lay.addWidget(self.t_focus)
+        lay.addWidget(keys)
+        lay.addStretch(1)
+        self._initial_access = (self.cvd.currentText(), float(self.text_size.currentData()), self.t_focus.isChecked())
+        self.cvd.currentIndexChanged.connect(lambda _i: self._update_note())
+        self.text_size.currentIndexChanged.connect(lambda _i: self._update_note())
+        self.t_focus.toggled.connect(lambda _v: self._update_note())
+        return w
+
     # -- saving ------------------------------------------------------------------------------------
+    def _access_choice(self) -> tuple[str, float, bool]:
+        return self.cvd.currentText(), float(self.text_size.currentData()), self.t_focus.isChecked()
+
     def _choice(self) -> tuple[str, str, float]:
         tb = self.theme_group.checkedButton()
         ab = self.accent_group.checkedButton()
@@ -234,8 +278,9 @@ class PreferencesDialog(QDialog):
                 float(self.scale.currentData()))
 
     def _update_note(self) -> None:
-        changed = self._choice() != self._initial
-        self.note.setText("Theme, accent and size changes take effect after a restart." if changed else "")
+        changed = self._choice() != self._initial or (
+            hasattr(self, "_initial_access") and self._access_choice() != self._initial_access)
+        self.note.setText("Appearance and accessibility changes take effect after a restart." if changed else "")
         self.btn_restart.setEnabled(changed)
 
     def _save(self, restart: bool) -> None:
@@ -249,6 +294,10 @@ class PreferencesDialog(QDialog):
         st.setValue("ui/show_home", self.t_home.isChecked())
         st.setValue("updates/auto", self.t_updates.isChecked())
         st.setValue("ui/labs_embedded", self.t_labs.isChecked())
+        cvd, text, focus = self._access_choice()
+        st.setValue("ui/colour_vision", cvd)
+        st.setValue("ui/text_scale", text)
+        st.setValue("ui/focus_ring", focus)
         st.sync()
         dev = self.device.currentData()
         if dev is not None and dev != compute.preference():

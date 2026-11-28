@@ -83,7 +83,8 @@ SUTHERLAND_S: Final[float] = 110.4             # K
 # ---------------------------------------------------------------------------
 STALL_ALPHA_DEG: Final[float] = 15.0
 TRANSITION_REYNOLDS: Final[float] = 5.0e5
-DEFAULT_COLORMAPS: Final[tuple[str, ...]] = ("turbo", "plasma", "viridis", "coolwarm", "inferno", "magma")
+DEFAULT_COLORMAPS: Final[tuple[str, ...]] = ("turbo", "plasma", "viridis", "cividis", "coolwarm", "inferno",
+                                             "magma")
 
 
 # ---------------------------------------------------------------------------

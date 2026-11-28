@@ -562,6 +562,9 @@ class MainWindow(QMainWindow):
         a(m_scr, "Pop the lab out into its own window", self.pop_out_lab, "Ctrl+Alt+Up",
           "Take the Supersonic or Nozzle Lab out of the main window - e.g. to put it on a second screen")
         a(m_scr, "Put the lab back into the main window", self.dock_lab, "Ctrl+Alt+Down")
+        a(m_scr, "Next panel (keyboard)", lambda: self._cycle_regions(False), "F6",
+          "Move the keyboard focus to the next panel: rail, controls, view, analysis")
+        a(m_scr, "Previous panel (keyboard)", lambda: self._cycle_regions(True), "Shift+F6")
         a(m_scr, "Forget window positions", self._forget_windows, "",
           "Tools and labs open at their default places again")
         self.m_layouts = m_view.addMenu("Layouts")
@@ -1579,6 +1582,12 @@ class MainWindow(QMainWindow):
         else:
             self.notify(f"Moved to {name}. It opens there again next time.")
 
+    def _cycle_regions(self, backwards: bool) -> None:
+        from ui.accessibility import cycle_regions
+
+        cycle_regions([getattr(self, "rail", None), self.left_dock, self.stack.currentWidget(), self.right_dock],
+                      backwards)
+
     def _forget_windows(self) -> None:
         from ui.window_memory import forget_all
 
@@ -2329,9 +2338,11 @@ class MainWindow(QMainWindow):
         self._tools[key] = dlg
         dlg.finished.connect(lambda _r, k=key, d=dlg: self._tool_closed(k, d))
         self._install_undo(dlg)
+        from ui.accessibility import name_controls
         from ui.window_memory import remember
 
         remember(dlg, f"tool/{key}")
+        name_controls(dlg)
         dlg.show()
         return dlg
 

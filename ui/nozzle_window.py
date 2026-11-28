@@ -697,6 +697,10 @@ class NozzleWindow(QMainWindow):
             self.cmap.addItem(c)
         self.cmap.currentTextChanged.connect(self.view.set_colormap)
         card.add(labeled_row("Mach colours", self.cmap))
+        from config.theme import CVD_SAFE
+
+        if CVD_SAFE:                                  # Preferences: Accessibility, colour-blind safe
+            self.cmap.setCurrentText("cividis")
         self.flame = QComboBox()
         self.flame.addItem("Auto (from propellant)", "auto")
         for name in FLAMES:
