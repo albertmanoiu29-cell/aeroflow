@@ -121,3 +121,23 @@ def test_unit_systems_and_spin_boxes() -> None:
     finally:
         units.set_system("SI", {})
     del app
+
+
+def test_chart_annotations() -> None:
+    import pyqtgraph as pg
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    from visualization import annotations
+    from visualization.telemetry_charts import _style_plot
+
+    pw = pg.PlotWidget()
+    _style_plot(pw, "x", "y")                             # every styled chart gets the note menu
+    assert getattr(pw, "_aeroflow_notes_enabled", False)
+    pw.plot([0, 1, 2], [0, 1, 4])
+    annotations.add_note(pw, 1.0, 1.0, "here")
+    annotations.add_note(pw, 2.0, 4.0, "and here", arrow=True)
+    assert annotations.count(pw) == 2
+    annotations.clear(pw)
+    assert annotations.count(pw) == 0
+    del app

@@ -58,6 +58,9 @@ def _style_plot(pw: pg.PlotWidget, x_label: str = "", y_label: str = "") -> None
     item.setMenuEnabled(False)
     item.hideButtons()
     pw.setMinimumHeight(140)
+    from visualization import annotations
+
+    annotations.enable(pw)                    # right-click: pin notes and arrows
 
 
 def _card(title: str, content: QWidget, extra: Optional[QWidget] = None) -> QFrame:

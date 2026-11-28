@@ -547,6 +547,13 @@ class MainWindow(QMainWindow):
             m_view.addAction(act)
             self.addAction(act)
         a(m_view, "Reset panel layout", self._reset_layout)
+        m_ann = m_view.addMenu("Notes")
+        a(m_ann, "Pin a note on the 3-D view (click a spot)…", lambda: (self._set_mode(AppMode.CFD),
+                                                                       self.cfd_view.set_probe_mode("note")),
+          "Ctrl+Alt+N", "Click a point on the model or the slice, then type the note")
+        a(m_ann, "Remove the notes from the 3-D view", lambda: self.cfd_view.clear_notes_3d())
+        a(m_ann, "Notes on charts: right-click any chart", lambda: self.notify(
+            "Right-click any chart to pin a note or an arrow; right-click again to remove them."))
         m_scr = m_view.addMenu("Windows and screens")
         a(m_scr, "Move the active window to the next screen", self.move_to_next_screen, "Ctrl+Alt+Right",
           "Send the window you are using (a tool, a lab, or the main window) to your next monitor")
@@ -2342,6 +2349,9 @@ class MainWindow(QMainWindow):
             except RuntimeError:
                 self._tools.pop(key, None)
         ws: dict = {"tools": tools}
+        notes = self.cfd_view.notes_3d()
+        if notes:
+            ws["notes3d"] = [{"point": list(p), "text": t} for p, t in notes]
         if self._experimental:
             ws["experimental"] = [d.to_dict() for d in self._experimental]
         if self._nozzle is not None:
@@ -2360,6 +2370,12 @@ class MainWindow(QMainWindow):
         if not isinstance(ws, dict):
             return
         self._tool_states = dict(ws.get("tools") or {})
+        try:
+            self.cfd_view.clear_notes_3d()
+            for n in ws.get("notes3d") or []:
+                self.cfd_view.add_note_3d(n["point"], str(n["text"]))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Could not restore the 3-D notes: %s", exc)
         try:
             from core.expdata import ExperimentalPolar
 

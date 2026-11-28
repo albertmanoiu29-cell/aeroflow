@@ -1114,7 +1114,7 @@ class CFDViewport(QWidget):
         for name in (ACTOR_PROBE, ACTOR_PROBE_B, ACTOR_PROBE_LINE):
             self._remove(name)
         self.probe_label.hide()
-        if mode in ("point", "line", "seed"):
+        if mode in ("point", "line", "seed", "note"):
             try:
                 self.plotter.enable_point_picking(callback=self._on_pick, left_clicking=True, picker="cell",
                                                   show_message=False, show_point=False,
@@ -1123,7 +1123,8 @@ class CFDViewport(QWidget):
                 log.warning("Picking unavailable: %s", exc)
                 self.status_message.emit(f"Probing is not available: {exc}")
                 return
-            self.status_message.emit({"point": "Probe: click on the slice, a streamline or the model.",
+            self.status_message.emit({"note": "Note: click the spot on the model (or the slice) to pin a note.",
+                                      "point": "Probe: click on the slice, a streamline or the model.",
                                       "line": "Line probe: click the start point, then the end point.",
                                       "seed": "Seed: click on the slice or the model to release streamlines "
                                               "from that spot."}[mode])
@@ -1151,7 +1152,43 @@ class CFDViewport(QWidget):
         self.plotter.add_mesh(pv.Sphere(radius=r, center=tuple(p)), name=name, color=colour, lighting=False,
                               pickable=False, reset_camera=False)
 
+    # -- notes pinned in the 3-D view ---------------------------------------------------------------------
+    notes_changed = Signal()
+
+    def add_note_3d(self, point, text: str) -> None:
+        """Pin ``text`` at a 3-D point (kept until removed; included in screenshots and reports)."""
+        if not hasattr(self, "_notes3d"):
+            self._notes3d = []
+        p = np.asarray(point, dtype=float).reshape(3)
+        name = f"note3d_{len(self._notes3d)}"
+        self.plotter.add_point_labels(p[None, :], [text], name=name, point_color="#FDE68A", point_size=10,
+                                      render_points_as_spheres=True, text_color="#111111", font_size=14,
+                                      shape_color="#FDE68A", shape_opacity=0.95, always_visible=True,
+                                      pickable=False, reset_camera=False)
+        self._notes3d.append((p.tolist(), text, name))
+        self.plotter.render()
+        self.notes_changed.emit()
+
+    def notes_3d(self) -> list:
+        return [(p, t) for p, t, _n in getattr(self, "_notes3d", [])]
+
+    def clear_notes_3d(self) -> None:
+        for _p, _t, name in getattr(self, "_notes3d", []):
+            self._remove(name)
+        self._notes3d = []
+        self.plotter.render()
+        self.notes_changed.emit()
+
     def _on_pick(self, point: Any, *_args: Any) -> None:
+        if self._probe_mode == "note" and point is not None:
+            from PySide6.QtWidgets import QInputDialog
+
+            p = np.asarray(point, dtype=float).reshape(3)
+            self.set_probe_mode("off")
+            text, ok = QInputDialog.getText(self, "Note", "Text of the note:")
+            if ok and text.strip():
+                self.add_note_3d(p, text.strip())
+            return
         if point is None or self._dataset is None:
             if self._dataset is None:
                 self.status_message.emit("Run a simulation first - the probe reads the flow result.")
