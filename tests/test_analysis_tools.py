@@ -239,3 +239,33 @@ def test_hybrid_burn() -> None:
     m = hyb.HybridMotor("Paraffin / N2O")
     m2 = hyb.HybridMotor("Paraffin / N2O", length=hyb.port_length_for_of(m, 6.0))
     assert hyb.burn(m2).of[0] == pytest.approx(6.0, rel=1e-6)
+
+
+# -- shape optimisation ------------------------------------------------------------------------------------------
+from core import shape_opt as sopt  # noqa: E402
+
+
+def test_shape_families() -> None:
+    from core.shapes2d import naca_outline
+
+    ref = naca_outline("2412", 120)
+    mine = sopt.naca4(0.02, 0.4, 0.12, 120)
+    assert sopt.thickness_of(mine) == pytest.approx(sopt.thickness_of(ref), abs=1e-4)
+    assert mine[:, 1].max() == pytest.approx(ref[:, 1].max(), abs=1e-4)
+    au, al = sopt.fit_cst(mine)
+    assert sopt.thickness_of(sopt.cst(au, al)) == pytest.approx(0.12, abs=0.002)
+
+
+def test_airfoil_optimisation_improves_and_respects_thickness() -> None:
+    g = sopt.Goal(cl_design=0.6, t_min=0.12)
+    r = sopt.optimise_airfoil(sopt.naca4(0.02, 0.4, 0.12), g, "NACA", (0.02, 0.4, 0.12), max_evals=30)
+    assert r.best.value >= r.start.value and r.best.thickness >= 0.12 - 1e-3
+    assert len(r.history) == 30 and r.history == sorted(r.history)          # best-so-far never gets worse
+    stop = sopt.optimise_airfoil(sopt.naca4(0.02, 0.4, 0.12), g, "NACA", (0.02, 0.4, 0.12), max_evals=30,
+                                 cancel=lambda: True)
+    assert stop.cancelled
+
+
+def test_wing_optimisation() -> None:
+    w = sopt.optimise_wing(sopt.WingGoal(), 0.8, 0.0)
+    assert w.cd <= w.start[2] + 1e-9 and w.stall_station <= 0.6 + 1e-6 and w.e > 0.95

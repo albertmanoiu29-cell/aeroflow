@@ -600,6 +600,9 @@ class MainWindow(QMainWindow):
           "Longitudinal stability from the last polar")
         a(m_tools, "Propeller analysis (BEM)…", self.open_propeller_tool, "", "Blade-element momentum theory")
         m_tools.addSeparator()
+        a(m_tools, "Shape optimisation (airfoil, wing)…", self.open_shape_opt, "",
+          "Let the program change an airfoil (NACA family or free CST shape) or a wing's taper and twist for the "
+          "best L/D, endurance or CL,max within your constraints")
         a(m_tools, "Control surfaces (hinge moments, roll and rudder power)…", self.open_control_surfaces, "",
           "Flap effectiveness and hinge moments from the panel method, stick forces, aileron roll rate, rudder "
           "authority and the minimum control speed; sends the elevator power to Flight dynamics")
@@ -2048,6 +2051,26 @@ class MainWindow(QMainWindow):
         from ui.wing_dialog import WingDialog
 
         self._show_tool("wing", WingDialog)
+
+    def open_shape_opt(self) -> None:
+        from ui.shape_opt_dialog import ShapeOptDialog
+
+        def airfoil(name: str, outline: Any) -> None:
+            from ui.airfoil_dialog import AirfoilDialog
+
+            self._show_tool("airfoil", AirfoilDialog).set_outline(name, outline)
+
+        def wing(p: dict) -> None:
+            from ui.wing_dialog import WingDialog
+
+            dlg = self._show_tool("wing", WingDialog)
+            for sp, v in ((dlg.span, p["span"]), (dlg.root, p["root"]), (dlg.taper, p["taper"]),
+                          (dlg.washout, p["washout"]), (dlg.re, p["re"])):
+                sp.setValue(v)
+            dlg.code.setText(p["code"])
+            dlg.recompute()
+
+        self._show_tool("shapeopt", ShapeOptDialog, airfoil, wing)
 
     def open_slipstream(self) -> None:
         from ui.slipstream_dialog import SlipstreamDialog

@@ -205,6 +205,13 @@ class AirfoilDialog(QDialog):
         self._prepare()
         self.recompute()
 
+    def set_outline(self, name: str, outline) -> None:
+        """Analyse a given outline (e.g. from the shape optimiser)."""
+        self.name, self.outline = name, outline
+        self.code.setText(name)
+        self._prepare()
+        self.recompute()
+
     def _prepare(self) -> None:
         if self.outline is not None:
             self.nodes = pm.prepare(self.outline, self.panels.value())
