@@ -109,6 +109,8 @@ class MainWindow(QMainWindow):
         self._lab_user_paused = False      # remembers a manual pause of the Flow Lab across mode switches
         self._pinned: list[tuple[str, PolarData]] = []     # reference polars shown dashed
         self._experimental: list = []                       # imported measured polars (core.expdata)
+        self._elevator_power: Optional[float] = None        # Cm_δe from the control-surface tool
+        self._flight_dlg: Optional[Any] = None
         self._supersonic: Optional[Any] = None              # the Supersonic Lab window (created on demand)
         self._nozzle: Optional[Any] = None                  # the Rocket Nozzle Lab window (created on demand)
         self._tools: dict[str, Any] = {}                    # open tool windows by key
@@ -598,6 +600,9 @@ class MainWindow(QMainWindow):
           "Longitudinal stability from the last polar")
         a(m_tools, "Propeller analysis (BEM)…", self.open_propeller_tool, "", "Blade-element momentum theory")
         m_tools.addSeparator()
+        a(m_tools, "Control surfaces (hinge moments, roll and rudder power)…", self.open_control_surfaces, "",
+          "Flap effectiveness and hinge moments from the panel method, stick forces, aileron roll rate, rudder "
+          "authority and the minimum control speed; sends the elevator power to Flight dynamics")
         a(m_tools, "Unsteady aerodynamics (dynamic stall, gusts, flutter)…", self.open_unsteady, "",
           "Pitching and plunging airfoils with dynamic stall, gust response and the flutter speed of a wing section")
 
@@ -1995,7 +2000,29 @@ class MainWindow(QMainWindow):
         dlg = FlightDialog(polar, self)
         dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self._install_undo(dlg)
+        if self._elevator_power is not None:
+            dlg.set_elevator_power(self._elevator_power)
+        self._flight_dlg = dlg
+        dlg.destroyed.connect(lambda _o=None: setattr(self, "_flight_dlg", None))
         dlg.show()
+
+    def open_control_surfaces(self) -> None:
+        from ui.control_dialog import ControlSurfaceDialog
+
+        self._show_tool("controls", ControlSurfaceDialog, self.use_elevator_power)
+
+    def use_elevator_power(self, cm_de: float) -> None:
+        """Elevator power from the control-surface tool, used by the flight-dynamics tool."""
+        self._elevator_power = float(cm_de)
+        dlg = self._flight_dlg
+        if dlg is not None:
+            try:
+                dlg.set_elevator_power(self._elevator_power)
+                dlg.raise_()
+            except RuntimeError:
+                self._flight_dlg = None
+        self.notify(f"Flight dynamics now uses Cm_δe = {cm_de:+.4f}/°" + ("" if dlg is not None else
+                    " (open Simulation ▸ Flight dynamics)"), "success")
 
     def open_airfoil_tool(self) -> None:
         from ui.airfoil_dialog import AirfoilDialog

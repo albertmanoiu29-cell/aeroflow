@@ -113,3 +113,32 @@ def test_indicial_and_gust() -> None:
     assert g.peak < g.peak_qs                                        # a short gust is softened by the lag
     dn, kg, _ = us.pratt_load_factor(100.0, 15.0, 3000.0, 1.5, 5.0)
     assert 0.0 < kg < 0.88 and dn == pytest.approx(1.225 * 100 * 5 * kg * 15 / 6000)
+
+
+# -- control surfaces --------------------------------------------------------------------------------------------
+from core import control_surface as csf  # noqa: E402
+
+
+def test_flap_effectiveness_matches_thin_airfoil_theory() -> None:
+    from core import panel as pm
+    from core.shapes2d import naca_outline
+
+    nodes = pm.prepare(naca_outline("0012", 200), 180)
+    for ratio in (0.2, 0.3):
+        d = csf.section_derivatives(nodes, ratio, hinge_factor=1.0)
+        assert d.tau == pytest.approx(csf.thin_airfoil_tau(ratio), abs=0.02)
+        assert d.ch_alpha < 0 and d.ch_delta < 0 and abs(d.ch0) < 1e-3          # restoring, symmetric section
+    plain = csf.section_derivatives(nodes, 0.3, 0.0)
+    balanced = csf.section_derivatives(nodes, 0.3, 0.25)
+    assert abs(balanced.ch_delta) < 0.6 * abs(plain.ch_delta)                 # set-back hinge: lighter controls
+    assert balanced.tau == pytest.approx(plain.tau)
+
+
+def test_aircraft_control_power() -> None:
+    w = csf.Planform(10.0, 1.6, 0.5)
+    r = csf.aileron_power(w, 0.6, 0.95, 0.5)
+    assert r.cl_p < 0 < r.cl_delta_a and 0.003 < r.pb_2v_per_deg < 0.01
+    assert r.roll_rate(10, 120, 10) == pytest.approx(2 * r.roll_rate(10, 60, 10))
+    assert csf.elevator_power(0.6, 4.5, 0.5) < 0 and csf.rudder_power(0.04, 1.5, 0.5) < 0
+    v1 = csf.min_control_speed(4000, 2.0, 1.225, 16, 10, -0.0015, 25)
+    assert csf.min_control_speed(16000, 2.0, 1.225, 16, 10, -0.0015, 25) == pytest.approx(2 * v1)

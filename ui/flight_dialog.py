@@ -117,6 +117,12 @@ class FlightDialog(QDialog):
         self._estimate()
         self.recompute()
 
+    def set_elevator_power(self, cm_de: float) -> None:
+        """Use an elevator power from the control-surface tool instead of the tail-volume estimate."""
+        self.t_est.setChecked(False)
+        self.cmd.setValue(min(max(float(cm_de), self.cmd.minimum()), self.cmd.maximum()))
+        self.recompute()
+
     def _estimate(self) -> None:
         """Cm_q and Cm_δe from the tail volume (tail lift slope from its aspect ratio ~4.5; elevator
         effectiveness τ from the elevator chord ratio, Raymer)."""
