@@ -108,6 +108,7 @@ class MainWindow(QMainWindow):
         self._closing = False
         self._lab_user_paused = False      # remembers a manual pause of the Flow Lab across mode switches
         self._pinned: list[tuple[str, PolarData]] = []     # reference polars shown dashed
+        self._experimental: list = []                       # imported measured polars (core.expdata)
         self._supersonic: Optional[Any] = None              # the Supersonic Lab window (created on demand)
         self._nozzle: Optional[Any] = None                  # the Rocket Nozzle Lab window (created on demand)
         self._tools: dict[str, Any] = {}                    # open tool windows by key
@@ -243,7 +244,15 @@ class MainWindow(QMainWindow):
         self.chk_theory.setChecked(True)
         self.chk_theory.setToolTip("Dotted reference curves from classical theory for this wing's aspect ratio: "
                                    "Helmbold lifting-line lift slope and the ideal drag polar CD0 + CL²/(π·0.9·AR)")
+        self.btn_data = QPushButton("Import data…")
+        self.btn_data.setToolTip("Overlay measured polars (CSV, TSV or XFOIL polar files), with error bars")
+        self.btn_data.clicked.connect(self.import_experimental)
+        self.btn_nodata = QPushButton("Clear data")
+        self.btn_nodata.setProperty("role", "ghost")
+        self.btn_nodata.clicked.connect(self.clear_experimental)
         head.addWidget(self.chk_theory)
+        head.addWidget(self.btn_data)
+        head.addWidget(self.btn_nodata)
         head.addWidget(self.btn_pin)
         head.addWidget(self.btn_unpin)
         pl.addLayout(head)
@@ -462,6 +471,8 @@ class MainWindow(QMainWindow):
         a(m_file, "Combined report (PDF)…", self.export_combined_report, "Ctrl+Shift+R",
           "One report with a title page, your logo and notes, combining the wind tunnel, polar, labs and open tools")
         a(m_file, "Export polar CSV…", self.export_csv, "", "The last polar sweep as CSV")
+        a(m_file, "Import experimental data…", self.import_experimental, "",
+          "Overlay measured polars (CSV, TSV or XFOIL polar files) with error bars on the polar charts")
         a(m_file, "Export run history CSV…", self._export_runs, "", "Every solve of this session as CSV")
         a(m_file, "Save screenshot…", self.screenshot_dialog, "Ctrl+S", "4K screenshot of the active view")
         a(m_file, "Save screenshot (transparent background)…", lambda: self.screenshot_dialog(transparent=True),
@@ -544,6 +555,8 @@ class MainWindow(QMainWindow):
         a(m_sim, "Design of experiments (batch runs)…", self.open_doe, "Ctrl+Shift+E",
           "Vary several conditions together (full factorial, Latin hypercube, central composite): main effects, "
           "a response map, a fitted response surface and its optimum")
+        a(m_sim, "Polar corrections (ground effect, tunnel walls)…", self.open_corrections, "",
+          "The polar near the ground (takeoff, landing), or measured tunnel data corrected to free air")
         a(m_sim, "Pin result for comparison", self.pin_result, "",
           "Remember the current result and polar as 'A' to compare later designs against")
         a(m_sim, "Compare with pinned result…", self.compare_results, "Ctrl+Shift+K",
@@ -1534,6 +1547,64 @@ class MainWindow(QMainWindow):
         self._pinned.clear()
         self.polar_big.set_references([])
 
+    def pin_reference(self, label: str, polar: PolarData) -> None:
+        """Show any polar as a dashed reference on the Polar page (used by the corrections tool)."""
+        if len(self._pinned) >= len(PolarCharts.REF_COLORS):
+            self._pinned.pop(0)
+        self._pinned.append((label, polar))
+        self.polar_big.set_references(self._pinned)
+        self.notify(f"On the Polar page: {label}", "success")
+
+    # -- experimental data ---------------------------------------------------------------------------
+    def import_experimental(self, path: str = "") -> None:
+        from core import expdata
+
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Import experimental data", str(get_paths().root),
+                                                  "Polar data (*.csv *.tsv *.txt *.dat *.pol);;All files (*)")
+        if not path:
+            return
+        try:
+            ds = expdata.load(path)
+        except (OSError, expdata.DataError, ValueError) as exc:
+            self._error("Experimental data", f"Could not read {Path(path).name}: {exc}")
+            return
+        self._experimental = [d for d in self._experimental if d.name != ds.name][-3:] + [ds]
+        self._show_experimental()
+        self.notify(f"Imported {ds.summary()}", "success")
+        if self.mode != AppMode.POLAR:
+            self._set_mode(AppMode.POLAR)
+
+    def clear_experimental(self) -> None:
+        self._experimental = []
+        self._show_experimental()
+
+    def _show_experimental(self) -> None:
+        self.polar_big.set_experimental(self._experimental)
+        self._update_data_comparison()
+
+    def _update_data_comparison(self) -> None:
+        from core import expdata
+
+        base = self.polar_headline.text().split("\nMeasured")[0]
+        if not self._experimental or self.polar is None:
+            self.polar_headline.setText(base)
+            return
+        parts = []
+        for ds in self._experimental:
+            rms = expdata.compare(ds, self.polar.alpha_deg, {"cl": self.polar.cl, "cd": self.polar.cd,
+                                                              "cm": self.polar.cm})
+            if rms:
+                parts.append(f"{ds.name}: " + ", ".join(f"RMS Δ{k.upper()} {v:.4f}" for k, v in rms.items()))
+        self.polar_headline.setText(base + ("\nMeasured vs computed - " + " · ".join(parts) if parts else ""))
+
+    def open_corrections(self) -> None:
+        from ui.corrections_dialog import CorrectionsDialog
+
+        dlg = self._show_tool("corrections", CorrectionsDialog, lambda: self.polar, lambda: self._experimental,
+                              self.pin_reference)
+        dlg._fill_sources()
+
     def _on_polar(self, polar: PolarData, model: GeometryModel) -> None:
         if model is not self.geometry_mgr.model:
             return
@@ -1547,6 +1618,7 @@ class MainWindow(QMainWindow):
                    f"Re {polar.reynolds:.2e}")
         stab = polar.stability()
         self.polar_headline.setText(summary + ("" if stab is None else "\n" + stab.summary()))
+        self._update_data_comparison()
         self.cfd_panel.set_polar_summary(summary.replace(" · ", "\n")
                                          + ("" if stab is None else "\n" + stab.summary().replace(" · ", "\n")))
         if stab is not None:
@@ -2003,6 +2075,8 @@ class MainWindow(QMainWindow):
             except RuntimeError:
                 self._tools.pop(key, None)
         ws: dict = {"tools": tools}
+        if self._experimental:
+            ws["experimental"] = [d.to_dict() for d in self._experimental]
         if self._nozzle is not None:
             ws["nozzle"] = self._nozzle._state()
         elif "nozzle" in self._pending_labs:
@@ -2019,6 +2093,13 @@ class MainWindow(QMainWindow):
         if not isinstance(ws, dict):
             return
         self._tool_states = dict(ws.get("tools") or {})
+        try:
+            from core.expdata import ExperimentalPolar
+
+            self._experimental = [ExperimentalPolar.from_dict(d) for d in ws.get("experimental") or []]
+            self._show_experimental()
+        except Exception as exc:  # noqa: BLE001 - old or foreign project data
+            log.warning("Could not restore the experimental data: %s", exc)
         for key, dlg in list(self._tools.items()):
             if key in self._tool_states:
                 self._apply_tool_state(dlg, self._tool_states[key])

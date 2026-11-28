@@ -1,0 +1,75 @@
+"""Physics checks for the analysis tools added in 2.3: polar corrections, experimental data and the rest."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from core import corrections as cr
+from core import expdata
+
+
+def _wing_polar(ar: float = 8.0):
+    a = np.arange(-4.0, 16.0, 1.0)
+    cl = 0.09 * (a + 2.0)
+    cd = 0.008 + cl ** 2 / (math.pi * 0.85 * ar)
+    return a, cl, cd, np.full_like(a, -0.05)
+
+
+# -- ground effect and tunnel walls ----------------------------------------------------------------------------
+def test_ground_effect_limits() -> None:
+    a, cl, cd, cm = _wing_polar()
+    far = cr.ground_effect(a, cl, cd, cm, 8.0, 10.0, 1000.0)
+    assert np.allclose(far.cl, cl, atol=1e-5) and np.allclose(far.cd, cd, atol=1e-6)
+    near = cr.ground_effect(a, cl, cd, cm, 8.0, 10.0, 0.5)
+    assert cr.ground_factor(0.5, 10.0) == pytest.approx(0.64 / 1.64)
+    assert near.cl[-1] > cl[-1]                                   # more lift slope near the ground
+    k = 12                                                         # same CL: less induced drag
+    assert np.interp(cl[k], near.cl, near.cd) < cd[k]
+
+
+def test_drag_fit_recovers_oswald() -> None:
+    a, cl, cd, _ = _wing_polar(8.0)
+    fit = cr.fit_drag(cl, cd, 8.0)
+    assert fit.e == pytest.approx(0.85, rel=1e-3) and fit.cd0 == pytest.approx(0.008, abs=1e-5)
+
+
+def test_tunnel_corrections_signs() -> None:
+    a, cl, cd, cm = _wing_polar()
+    t = cr.Tunnel(width=2.1, height=1.5, model_volume=0.01, ref_area=0.3, span=1.2)
+    c = cr.tunnel_correct(a, cl, cd, cm, t)
+    pos = cl > 0.2
+    assert np.all(c.alpha[pos] > a[pos])                          # closed walls: add upwash back to α
+    assert np.all(c.cd[pos] > cd[pos] * 0.97)                     # induced-drag correction is positive
+    assert np.all(c.cl[pos] < cl[pos])                            # blockage raises the measured q
+    open_ = cr.tunnel_correct(a, cl, cd, cm, cr.Tunnel(2.1, 1.5, True, 0.01, 0.3, 1.2))
+    assert np.all(open_.alpha[pos] < a[pos])                      # open jet: the opposite sign
+
+
+# -- experimental data -------------------------------------------------------------------------------------------
+def test_parse_csv_with_errors_and_units() -> None:
+    txt = "# run 4, Re = 2.0e6\nAlpha [deg];CL;CL_err;CD;Cm\n-2;-0,01;0,01;0,008;-0,05\n0;0,2;0,01;0,0079;-0,05\n"
+    d = expdata.parse(txt, "r4")
+    assert d.alpha.tolist() == [-2.0, 0.0] and d.cl.tolist() == [-0.01, 0.2]
+    assert d.err("cl").tolist() == [0.01, 0.01] and d.reynolds == 2.0e6
+    assert expdata.ExperimentalPolar.from_dict(d.to_dict()).cd.tolist() == d.cd.tolist()
+
+
+def test_parse_headerless_and_xfoil() -> None:
+    d = expdata.parse("4 0.6 0.01\n0 0.2 0.008\n", "plain")
+    assert d.alpha.tolist() == [0.0, 4.0] and d.has("cd") and not d.has("cm")
+    xf = ("XFOIL Version 6.99\n Mach = 0.000 Re = 1.000 e 6\n   alpha    CL        CD       CDp       CM\n"
+          "  ------ -------- --------- --------- --------\n   0.000   0.2400   0.00580   0.00100  -0.0520\n"
+          "   2.000   0.4600   0.00610   0.00110  -0.0530\n")
+    x = expdata.parse(xf, "x")
+    assert x.reynolds == pytest.approx(1e6) and x.cm.tolist() == [-0.052, -0.053]
+    with pytest.raises(expdata.DataError):
+        expdata.parse("name,value\nfoo,bar\n")
+
+
+def test_compare_rms() -> None:
+    d = expdata.parse("alpha,CL\n0,0.2\n4,0.6\n", "d")
+    rms = expdata.compare(d, np.array([-4.0, 8.0]), {"cl": np.array([-0.2, 1.0])})
+    assert rms["cl"] == pytest.approx(0.0, abs=1e-12)

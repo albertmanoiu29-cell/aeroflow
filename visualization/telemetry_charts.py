@@ -371,6 +371,56 @@ class PolarCharts(QWidget):
         elif self.polar is None:
             self._show_all_empty()
 
+    #: Marker colours of imported experimental data sets.
+    EXP_COLORS = ("#FDE047", "#F87171", "#34D399", "#60A5FA")
+    EXP_SYMBOLS = ("s", "t", "d", "o")
+
+    def set_experimental(self, sets: list) -> None:
+        """Overlay measured polars (:class:`core.expdata.ExperimentalPolar`) as markers with error bars."""
+        for plot, item in getattr(self, "_exp_items", []):
+            try:
+                plot.removeItem(item)
+            except Exception:  # noqa: BLE001
+                pass
+        self._exp_items: list = []
+        if sets and self.lift.getPlotItem().legend is None:
+            self.lift.addLegend(offset=(8, 8), labelTextColor=PALETTE.text_muted,
+                                brush=pg.mkBrush(PALETTE.surface_alt + "B0"))
+        for k, ds in enumerate(sets[:len(self.EXP_COLORS)]):
+            col, sym = self.EXP_COLORS[k], self.EXP_SYMBOLS[k]
+            ld = ds.ld
+            series = ((self.lift, ds.alpha, ds.cl if ds.has("cl") else None, None, ds.err("cl")),
+                      (self.drag, ds.cd if ds.has("cd") else None, ds.cl if ds.has("cl") else None, ds.err("cd"),
+                       ds.err("cl")),
+                      (self.eff, ds.alpha, ld, None, None),
+                      (self.mom, ds.alpha, ds.cm if ds.has("cm") else None, None, ds.err("cm")))
+            named = False
+            for plot, x, y, ex, ey in series:
+                if x is None or y is None:
+                    continue
+                ok = np.isfinite(x) & np.isfinite(y)
+                if not ok.any():
+                    continue
+                if ex is not None or ey is not None:
+                    bars = pg.ErrorBarItem(x=x[ok], y=y[ok], width=None if ex is None else 2 * ex[ok],
+                                           height=None if ey is None else 2 * ey[ok], beam=0.0,
+                                           pen=pg.mkPen(col, width=1))
+                    plot.addItem(bars)
+                    self._exp_items.append((plot, bars))
+                name = None if named or plot is not self.lift else f"{ds.name} (measured)"
+                pts = plot.plot(x[ok], y[ok], pen=None, symbol=sym, symbolSize=7, symbolBrush=pg.mkBrush(col + "C0"),
+                                symbolPen=pg.mkPen("#0B0D10", width=0.8), name=name)
+                named = named or name is not None
+                pts.setZValue(5)
+                self._exp_items.append((plot, pts))
+        if sets:
+            for h in self.hints:
+                h.hide()
+            for plot in self.plots():
+                plot.enableAutoRange()
+        elif self.polar is None:
+            self._show_all_empty()
+
     def plots(self) -> tuple[pg.PlotWidget, pg.PlotWidget, pg.PlotWidget, pg.PlotWidget]:
         """The four plot widgets: lift curve, drag polar, efficiency, pitching moment (for export)."""
         return self.lift, self.drag, self.eff, self.mom
