@@ -177,11 +177,11 @@ from core import entry as ent  # noqa: E402
 
 
 def test_ballistic_entry_matches_allen_eggers() -> None:
-    # exponential atmosphere, steep entry, huge planet radius: Allen & Eggers' assumptions
-    planet = ent.Planet("Exponential", 6371e5, 9.80665, 1.7415e-4, 1.225, 7200.0)
+    # Allen & Eggers' assumptions: exponential atmosphere, flat planet and no gravity (it adds ~7 % here)
+    planet = ent.Planet("Exponential", 6371e5, 1e-4, 1.7415e-4, 1.225, 7200.0)
     body = ent.Body("ball", 1.0, 1000.0, 1.0, 0.0, 0.5)
     tr = ent.simulate(planet, body, ent.EntryState(7500.0, -45.0, 150e3, 0.0, 0.0, 50.0))
-    assert float(tr.g_load.max()) == pytest.approx(ent.allen_eggers_peak_g(planet, 7500.0, -45.0), rel=0.03)
+    assert float(tr.g_load.max()) == pytest.approx(ent.allen_eggers_peak_g(planet, 7500.0, -45.0), rel=0.01)
 
 
 def test_entry_heating_and_shield() -> None:
