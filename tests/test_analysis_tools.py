@@ -269,3 +269,28 @@ def test_airfoil_optimisation_improves_and_respects_thickness() -> None:
 def test_wing_optimisation() -> None:
     w = sopt.optimise_wing(sopt.WingGoal(), 0.8, 0.0)
     assert w.cd <= w.start[2] + 1e-9 and w.stall_station <= 0.6 + 1e-6 and w.e > 0.95
+
+
+# -- inverse design ----------------------------------------------------------------------------------------------
+from core import inverse_design as invd  # noqa: E402
+
+
+def test_inverse_design_recovers_a_known_airfoil() -> None:
+    target = sopt.naca4(0.02, 0.4, 0.12)
+    tu, tl, cl, _ = invd.surface_cp(target, 2.0)
+    r = invd.design(tu, tl, 2.0, sopt.naca4(0.0, 0.4, 0.12))          # start from the symmetric 0012
+    assert r.rms < 0.02 and r.cl == pytest.approx(cl, abs=0.01)
+    assert r.thickness == pytest.approx(0.12, abs=0.005)
+
+
+def test_rooftop_keeps_the_lift() -> None:
+    tu, _, _, _ = invd.surface_cp(sopt.naca4(0.02, 0.4, 0.12), 2.0)
+    xs = invd.X_FIT
+    roof = invd.rooftop(xs, tu, 0.5)
+    assert invd._area(-roof, xs) == pytest.approx(invd._area(-tu, xs), rel=1e-6)
+    flat = (xs > 0.15) & (xs < 0.48)
+    assert np.ptp(roof[flat]) < 1e-9                                   # flat suction up to the rooftop's end
+    peak, _, _, _ = invd.surface_cp(sopt.naca4(0.02, 0.4, 0.12), 6.0)    # a real leading-edge suction peak
+    soft = invd.soften_peak(xs, peak)
+    assert np.all(soft >= peak - 1e-12) and soft.min() > peak.min() + 0.1  # less suction, never more
+    assert np.allclose(soft[xs > 0.25], peak[xs > 0.25])

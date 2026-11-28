@@ -603,6 +603,8 @@ class MainWindow(QMainWindow):
         a(m_tools, "Shape optimisation (airfoil, wing)…", self.open_shape_opt, "",
           "Let the program change an airfoil (NACA family or free CST shape) or a wing's taper and twist for the "
           "best L/D, endurance or CL,max within your constraints")
+        a(m_tools, "Inverse airfoil design (shape from pressures)…", self.open_inverse, "",
+          "Drag the pressure distribution you want; the program finds the airfoil that produces it")
         a(m_tools, "Control surfaces (hinge moments, roll and rudder power)…", self.open_control_surfaces, "",
           "Flap effectiveness and hinge moments from the panel method, stick forces, aileron roll rate, rudder "
           "authority and the minimum control speed; sends the elevator power to Flight dynamics")
@@ -2071,6 +2073,16 @@ class MainWindow(QMainWindow):
             dlg.recompute()
 
         self._show_tool("shapeopt", ShapeOptDialog, airfoil, wing)
+
+    def open_inverse(self) -> None:
+        from ui.inverse_dialog import InverseDialog
+
+        def airfoil(name: str, outline: Any) -> None:
+            from ui.airfoil_dialog import AirfoilDialog
+
+            self._show_tool("airfoil", AirfoilDialog).set_outline(name, outline)
+
+        self._show_tool("inverse", InverseDialog, airfoil)
 
     def open_slipstream(self) -> None:
         from ui.slipstream_dialog import SlipstreamDialog
