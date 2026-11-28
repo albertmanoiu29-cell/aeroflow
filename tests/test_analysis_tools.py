@@ -294,3 +294,25 @@ def test_rooftop_keeps_the_lift() -> None:
     soft = invd.soften_peak(xs, peak)
     assert np.all(soft >= peak - 1e-12) and soft.min() > peak.min() + 0.1  # less suction, never more
     assert np.allclose(soft[xs > 0.25], peak[xs > 0.25])
+
+
+# -- weight and balance ------------------------------------------------------------------------------------------
+from core import weight_balance as wbal  # noqa: E402
+
+
+def test_weight_and_balance() -> None:
+    ac = wbal.Aircraft([wbal.Item("empty", 600.0, 2.0, "Empty aircraft"), wbal.Item("pilot", 100.0, 1.0, "Crew"),
+                        wbal.Item("fuel", 100.0, 3.0, "Fuel")], lemac=1.5, mac=1.0, mtow=750.0,
+                       envelope=[(20.0, 500.0), (20.0, 750.0), (60.0, 750.0), (60.0, 500.0)])
+    full = wbal.load(ac, "full", None, 1.0)
+    assert full.mass == 800.0 and full.x_cg == pytest.approx((1200 + 100 + 300) / 800)
+    assert full.cg_mac == pytest.approx((2.0 - 1.5) * 100) and not full.inside          # over the MTOW
+    half = wbal.load(ac, "half", None, 0.5)
+    assert half.mass == 750.0 and half.inside
+    assert wbal.max_fuel_for_mtow(ac) == pytest.approx(0.5)
+    assert wbal.inside(ac.envelope, 20.0, 600.0) and not wbal.inside(ac.envelope, 61.0, 600.0)
+    x, m = wbal.fuel_line(ac)
+    assert m[0] == 800.0 and m[-1] == 700.0
+    assert wbal.Aircraft.from_dict(ac.to_dict()) == ac
+    sample = {c.name: c for c in wbal.standard_cases(wbal.light_aircraft())}
+    assert sample["Empty aircraft"].inside and not sample["Everything aboard, full fuel"].inside

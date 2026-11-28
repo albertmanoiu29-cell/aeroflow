@@ -590,6 +590,9 @@ class MainWindow(QMainWindow):
           "Cp distribution, lift curve, stall estimate and drag polar of a NACA or imported airfoil")
         a(m_tools, "Aircraft design (sizing, stability, performance)…", self.open_aircraft_tool, "Ctrl+Shift+D",
           "Wing and tail sizing, static margin, thrust required vs available, climb, range and endurance")
+        a(m_tools, "Weight and balance…", self.open_weight_balance, "",
+          "Loading sheet: masses and arms, the CG envelope, the standard loading cases, the fuel line and the static "
+          "margin")
         a(m_tools, "Mission planner (stages, Δv, payload to orbit)…", self.open_mission_tool, "Ctrl+Shift+M",
           "Stack stages with engines from the engine library; Δv budget, payload, optimal split, ascent")
         a(m_tools, "Wing analysis (lifting line)…", self.open_wing_tool, "Ctrl+Shift+W",
@@ -2083,6 +2086,18 @@ class MainWindow(QMainWindow):
             self._show_tool("airfoil", AirfoilDialog).set_outline(name, outline)
 
         self._show_tool("inverse", InverseDialog, airfoil)
+
+    def open_weight_balance(self) -> None:
+        from ui.weight_balance_dialog import WeightBalanceDialog
+
+        def from_design() -> Optional[dict]:
+            dlg = self._tools.get("aircraft")
+            d = getattr(dlg, "design", None) if dlg is not None else None
+            if d is None:
+                return None
+            return {"mac": d.mac, "mtow": d.spec.mass, "neutral_point": d.neutral_point, "fuel": d.spec.fuel_mass}
+
+        self._show_tool("wb", WeightBalanceDialog, from_design)
 
     def open_slipstream(self) -> None:
         from ui.slipstream_dialog import SlipstreamDialog
