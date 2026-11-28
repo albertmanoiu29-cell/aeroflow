@@ -198,3 +198,44 @@ def test_entry_heating_and_shield() -> None:
     assert 0 < s_leo.recession < s_lun.recession and s_leo.total > s_leo.insulation
     skip = ent.simulate(earth, cap, ent.EntryState(11000.0, -5.0))
     assert skip.outcome.startswith("skipped")
+
+
+# -- engine cycles and hybrids -----------------------------------------------------------------------------------
+from core import engine_cycles as cyc  # noqa: E402
+from core import hybrid as hyb  # noqa: E402
+
+
+def test_cycles_against_real_engines() -> None:
+    merlin = cyc.analyse("Gas generator", cyc.CycleInputs("LOX / RP-1 (kerosene)", 2.36, 9.7e6, 290.0, 330.0))
+    assert 0.025 < merlin.extra["gg_fraction"] < 0.06 and 5.0 < merlin.isp_loss < 20.0
+    rs25 = cyc.analyse("Staged combustion (fuel-rich)",
+                       cyc.CycleInputs("LOX / LH2 (hydrogen)", 6.0, 20.6e6, 514.0, 452.0, turbine_temperature=1000.0))
+    assert rs25.feasible and rs25.isp_loss == 0.0
+    assert rs25.pump_discharge["fuel"] == pytest.approx(42e6, rel=0.15)       # HPFTP discharge ≈ 42 MPa
+    assert rs25.pump_power["ox"] == pytest.approx(21.4e6, rel=0.15)           # HPOTP ≈ 21 MW
+    rl10 = cyc.analyse("Expander (closed)", cyc.CycleInputs("LOX / LH2 (hydrogen)", 5.5, 4.4e6, 16.8, 444.0,
+                                                             heat_load=7e6))
+    assert rl10.feasible and 150.0 < rl10.turbine_inlet < 260.0
+    hot = cyc.analyse("Expander (closed)", cyc.CycleInputs("LOX / LH2 (hydrogen)", 5.5, 20e6, 16.8, 444.0,
+                                                            heat_load=7e6))
+    assert not hot.feasible and hot.extra["pc_max"] < 20e6                    # expanders cannot reach 20 MPa
+    assert not cyc.analyse("Expander (closed)", cyc.CycleInputs()).feasible   # kerosene cokes
+
+
+def test_turbine_and_pump_laws() -> None:
+    assert cyc.turbine_work(1000.0, 1000.0, 1.4, 1.0, 1.0) == 0.0
+    assert cyc.turbine_work(1000.0, 1000.0, 1.4, 2.0 ** 3.5, 1.0) == pytest.approx(500e3)   # T_out = T_in / 2
+    assert cyc.pump_power(100.0, 10e6, 1000.0, 1.0) == pytest.approx(1e6)
+
+
+def test_hybrid_burn() -> None:
+    assert hyb.thrust_coefficient(1.2, 1.0001, 1e6, 0.0) == pytest.approx(1.24, abs=0.01)
+    half = hyb.burn(hyb.HybridMotor("Paraffin / N2O"))                     # n = 0.5: O/F does not shift
+    assert half.of[-1] == pytest.approx(half.of[0], rel=1e-6)
+    lox = hyb.burn(hyb.HybridMotor("HTPB / LOX"))                          # n = 0.68: drifts lean
+    assert lox.of[-1] > lox.of[0] * 1.05
+    assert half.total_impulse == pytest.approx(float(np.sum(0.5 * (half.thrust[1:] + half.thrust[:-1]) *
+                                                            np.diff(half.t))), rel=0.02)
+    m = hyb.HybridMotor("Paraffin / N2O")
+    m2 = hyb.HybridMotor("Paraffin / N2O", length=hyb.port_length_for_of(m, 6.0))
+    assert hyb.burn(m2).of[0] == pytest.approx(6.0, rel=1e-6)

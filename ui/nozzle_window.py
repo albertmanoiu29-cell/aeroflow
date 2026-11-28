@@ -892,6 +892,12 @@ class NozzleWindow(QMainWindow):
         tabs.addTab(self.noise, "Noise")
         self.compare = CompareTab(self._snapshot_engine)
         tabs.addTab(self.compare, "Compare")
+        from ui.nozzle_cycle import CycleTab, HybridTab
+
+        self.cycle = CycleTab()
+        tabs.addTab(self.cycle, "Cycle")
+        self.hybrid = HybridTab()
+        tabs.addTab(self.hybrid, "Hybrid")
         self._static_key = None
         # contour
         self.p_geo = self._plot("x (mm)", "r (mm)", legend=False)
@@ -1560,7 +1566,9 @@ class NozzleWindow(QMainWindow):
             self.heat.set_setup(s)
             self.motor.set_setup(s)
             self.flight.set_setup(s)
+            self._update_cycle(s)
         th0 = self.view.theory
+        self.hybrid.set_nozzle(geom.throat_diameter, geom.area_ratio(s.planar) if not s.planar else 5.0, s.pa)
         if th0 is not None:
             self.noise.set_inputs(th0, 2.0 * geom.re, s.ta, th0.shock_cell_spacing)
         if self.tabs.currentWidget() is self.design:
@@ -1615,6 +1623,16 @@ class NozzleWindow(QMainWindow):
                               "altitude, amber: the design altitude (pₑ = pₐ). Thrust rises with altitude as the ambient "
                               "pressure falls; below the design altitude the nozzle is overexpanded, above it "
                               "underexpanded.")
+
+    def _update_cycle(self, s) -> None:
+        """Feed-cycle tab: the engine's chamber pressure, vacuum mass flow and Isp, and the jacket heat load."""
+        try:
+            th = nz.nozzle_theory(s.geom, s.gas, s.pc, 1e-3, s.planar)
+            heat = self.heat.result.heat_load if self.heat.result is not None else 0.0
+            self.cycle.set_engine(self.prop.currentText(), self._current_of(), s.pc, th.mass_flow, th.isp_vacuum,
+                                  heat)
+        except Exception as exc:  # noqa: BLE001 - the cycle tab must never break the lab
+            self.cycle.info.setText(f"Feed cycle not available for this engine: {exc}")
 
     def _refresh_design(self) -> None:
         self.design.set_setup(self.view.setup, self.prop.currentText(), self._current_of())
