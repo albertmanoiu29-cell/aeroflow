@@ -522,9 +522,11 @@ class MainWindow(QMainWindow):
         m_units = m_view.addMenu("Units")
         ugroup = QActionGroup(self)
         self._unit_actions: dict[str, QAction] = {}
-        for name, label in (("SI", "SI (m/s, m, N)"), ("Imperial", "Imperial (kt, ft, lbf)")):
+        for name, label in (("SI", "SI (m/s, m, kg, N, Pa)"), ("Imperial", "Imperial (kt, ft, lb, lbf, psi)"),
+                            ("Mixed", "Mixed (knots and feet, otherwise SI)"), ("Custom", "Custom…")):
             act = QAction(label, self, checkable=True)
-            act.triggered.connect(lambda _c=False, n=name: self._set_units(n))
+            act.triggered.connect(lambda _c=False, n=name: self._set_units(n) if n != "Custom"
+                                  else self._custom_units())
             ugroup.addAction(act)
             m_units.addAction(act)
             self._unit_actions[name] = act
@@ -684,7 +686,7 @@ class MainWindow(QMainWindow):
         self.tasks.busy_changed.connect(self._on_busy)
         compute_relay().changed.connect(self._on_compute_changed)
         self._on_compute_changed()
-        self._set_units(str(self._settings().value("ui/units", "SI")))
+        self._set_units(str(self._settings().value("ui/units", "SI")), self._saved_custom_units())
 
     # =====================================================================
     # Persistence
@@ -1903,11 +1905,50 @@ class MainWindow(QMainWindow):
         dlg.show()
         dlg.raise_()
 
-    def _set_units(self, name: str) -> None:
+    def _saved_custom_units(self) -> dict:
+        import json
+
+        try:
+            return json.loads(str(self._settings().value("ui/units_custom", "{}")))
+        except ValueError:
+            return {}
+
+    def _custom_units(self) -> None:
+        """Choose SI or imperial for each kind of quantity."""
+        from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QFormLayout
+
         from config import units
 
-        units.set_system(name)
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Custom units")
+        form = QFormLayout(dlg)
+        boxes = {}
+        cur = units.custom_choices() if units.system() == "Custom" else {
+            k: units.side(k) for k in units.CATEGORIES}
+        for key, text in units.CATEGORIES.items():
+            cb = QComboBox()
+            cb.addItems(["SI", "Imperial"])
+            cb.setCurrentText(cur.get(key, "SI"))
+            boxes[key] = cb
+            form.addRow(text, cb)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        form.addRow(bb)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self._set_units("Custom", {k: cb.currentText() for k, cb in boxes.items()})
+        else:
+            self._set_units(units.system())
+
+    def _set_units(self, name: str, custom: Optional[dict] = None) -> None:
+        import json
+
+        from config import units
+
+        units.set_system(name, custom)
         self._settings().setValue("ui/units", name)
+        if custom is not None:
+            self._settings().setValue("ui/units_custom", json.dumps(units.custom_choices()))
         for n, act in getattr(self, "_unit_actions", {}).items():
             act.setChecked(n == name)
         self.cfd_panel.apply_units()

@@ -16,21 +16,12 @@ from PySide6.QtWidgets import (
 from config.settings import APP_NAME
 from config.theme import PALETTE, make_section_label, mono_font
 from core import aircraft_design as ad
+from ui.unit_spin import make_spin
 from visualization.telemetry_charts import _card, _style_plot
 
 
 def _spin(lo: float, hi: float, val: float, dec: int, suffix: str, step: float, tip: str = "") -> QDoubleSpinBox:
-    sp = QDoubleSpinBox()
-    sp.setRange(lo, hi)
-    sp.setDecimals(dec)
-    sp.setSingleStep(step)
-    sp.setValue(val)
-    sp.setKeyboardTracking(False)
-    if suffix:
-        sp.setSuffix(" " + suffix)
-    if tip:
-        sp.setToolTip(tip)
-    return sp
+    return make_spin(lo, hi, val, dec, suffix, step, tip)
 
 
 PRESETS = {

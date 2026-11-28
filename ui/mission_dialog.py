@@ -20,19 +20,12 @@ from config.theme import PALETTE, mono_font
 from core import engine_db as edb
 from core import mission as ms
 from ui.cfd_panel import button
+from ui.unit_spin import make_spin
 from visualization.telemetry_charts import _card, _style_plot
 
 
 def _spin(lo: float, hi: float, val: float, dec: int, suffix: str, step: float) -> QDoubleSpinBox:
-    sp = QDoubleSpinBox()
-    sp.setRange(lo, hi)
-    sp.setDecimals(dec)
-    sp.setSingleStep(step)
-    sp.setValue(val)
-    sp.setKeyboardTracking(False)
-    if suffix:
-        sp.setSuffix(" " + suffix)
-    return sp
+    return make_spin(lo, hi, val, dec, suffix, step)
 
 
 def _engines() -> list:

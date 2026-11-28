@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from config.settings import APP_NAME, FlowConditions, GridQuality, get_paths
 from config.theme import PALETTE, mono_font
 from core import doe
+from ui.unit_spin import make_spin
 from visualization.telemetry_charts import _style_plot
 
 #: (key, label, unit, lowest, highest, default from, default to, default levels, on by default)
@@ -45,13 +46,7 @@ class _NumItem(QTableWidgetItem):
 
 
 def _spin(lo: float, hi: float, val: float, unit: str) -> QDoubleSpinBox:
-    sp = QDoubleSpinBox()
-    sp.setRange(lo, hi)
-    sp.setDecimals(1)
-    sp.setValue(val)
-    sp.setSuffix(f" {unit}")
-    sp.setKeyboardTracking(False)
-    return sp
+    return make_spin(lo, hi, val, 1, unit, 1.0)
 
 
 class DOEDialog(QDialog):

@@ -833,8 +833,8 @@ class CFDPanel(QWidget):
     def _update_atmo_label(self, cond: FlowConditions) -> None:
         atm = cond.atmosphere
         t_c = atm.temperature_k - 273.15
-        temp = f"{t_c:.1f} °C" if units.system() == "SI" else f"{t_c * 1.8 + 32.0:.1f} °F"
-        dens = units.fmt(atm.density, "density", 4 if units.system() == "SI" else 6)
+        temp = f"{t_c:.1f} °C" if units.is_si("temperature") else f"{t_c * 1.8 + 32.0:.1f} °F"
+        dens = units.fmt(atm.density, "density", 4 if units.is_si("density") else 6)
         self.atmo_label.setText(f"ρ {dens} · T {temp} · Mach {cond.mach:.3f}")
 
     def apply_units(self, _system: str = "") -> None:
@@ -843,7 +843,8 @@ class CFDPanel(QWidget):
                                           ("temp_offset", "temp_delta", 1, 1)):
             s = self.sliders.get(key)
             if s is not None:
-                s.set_display_unit(units.scale(qty), units.unit(qty), dec_si if units.system() == "SI" else dec_imp)
+                si = units.scale(qty) == 1.0
+                s.set_display_unit(units.scale(qty), units.unit(qty), dec_si if si else dec_imp)
         self._update_atmo_label(self.conditions())
 
     def _visual_changed(self, *_args: object) -> None:

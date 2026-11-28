@@ -17,21 +17,12 @@ from config.theme import PALETTE, mono_font
 from core import lifting_line as ll
 from core import panel as pm
 from core.shapes2d import naca_outline
+from ui.unit_spin import make_spin
 from visualization.telemetry_charts import _card, _style_plot
 
 
 def _spin(lo: float, hi: float, val: float, dec: int, suffix: str, step: float, tip: str = "") -> QDoubleSpinBox:
-    sp = QDoubleSpinBox()
-    sp.setRange(lo, hi)
-    sp.setDecimals(dec)
-    sp.setSingleStep(step)
-    sp.setValue(val)
-    sp.setKeyboardTracking(False)
-    if suffix:
-        sp.setSuffix(" " + suffix)
-    if tip:
-        sp.setToolTip(tip)
-    return sp
+    return make_spin(lo, hi, val, dec, suffix, step, tip)
 
 
 def _plot(xl: str, yl: str, legend: bool = False) -> pg.PlotWidget:

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QComboBox, QDialog, QDoubleSpinBox, QFormLayout, Q
 
 from config.settings import APP_NAME, isa_atmosphere
 from config.theme import mono_font
+from ui.unit_spin import make_spin
 
 G0 = 9.80665
 SPEED_UNITS = {"m/s": 1.0, "km/h": 1.0 / 3.6, "knots": 0.514444, "mph": 0.44704, "Mach": None}
@@ -27,14 +28,7 @@ def flight_numbers(altitude_m: float, speed_ms: float, length_m: float, dt_isa: 
 
 
 def _spin(lo: float, hi: float, val: float, dec: int, suffix: str, step: float) -> QDoubleSpinBox:
-    sp = QDoubleSpinBox()
-    sp.setRange(lo, hi)
-    sp.setDecimals(dec)
-    sp.setSingleStep(step)
-    sp.setValue(val)
-    if suffix:
-        sp.setSuffix(" " + suffix)
-    return sp
+    return make_spin(lo, hi, val, dec, suffix, step)
 
 
 class AeroCalculator(QDialog):

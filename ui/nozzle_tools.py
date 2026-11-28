@@ -27,6 +27,7 @@ from core import nozzle_design as nd
 from core import solid_motor as sm
 from core import trajectory as tj
 from ui.cfd_panel import ToggleSwitch, button, labeled_row
+from ui.unit_spin import make_spin
 from visualization.telemetry_charts import _style_plot
 
 
@@ -44,17 +45,7 @@ def _muted(text: str = "") -> QLabel:
 
 
 def _spin(lo: float, hi: float, val: float, dec: int, suffix: str, step: float, tip: str = "") -> QDoubleSpinBox:
-    sp = QDoubleSpinBox()
-    sp.setRange(lo, hi)
-    sp.setDecimals(dec)
-    sp.setSingleStep(step)
-    sp.setValue(val)
-    sp.setKeyboardTracking(False)
-    if suffix:
-        sp.setSuffix(" " + suffix)
-    if tip:
-        sp.setToolTip(tip)
-    return sp
+    return make_spin(lo, hi, val, dec, suffix, step, tip)
 
 
 def _plot(xlabel: str, ylabel: str, legend: bool = True) -> pg.PlotWidget:

@@ -86,3 +86,38 @@ def test_material_and_propellant_libraries(tmp_path: Path, monkeypatch: pytest.M
         nz.PROPELLANTS.pop("Test prop", None)
     (tmp_path / "materials.json").write_text("{ broken", encoding="utf-8")
     assert mt.load_user("materials") == []                                 # a damaged file is ignored
+
+
+def test_unit_systems_and_spin_boxes() -> None:
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    from config import units
+    from ui.unit_spin import UnitSpinBox, make_spin
+
+    try:
+        speed = make_spin(0, 400, 60, 1, "m/s", 5)
+        alt = make_spin(0, 15000, 1000, 0, "m", 100)
+        span = make_spin(0.5, 200, 10, 2, "m", 0.5)
+        ang = make_spin(-10, 10, 2, 1, "°", 1)
+        assert isinstance(speed, UnitSpinBox) and not isinstance(ang, UnitSpinBox)
+        units.set_system("Imperial")
+        assert speed.text().endswith("kt") and alt.text().endswith("ft") and span.text().endswith("ft")
+        units.set_system("Mixed")                       # knots and feet for altitude, metres for lengths
+        assert speed.text().endswith("kt") and alt.text().endswith("ft") and span.text().endswith("m")
+        for s in ("SI", "Imperial", "Mixed", "Custom") * 3:
+            units.set_system(s)
+        assert (speed.value(), alt.value(), span.value()) == (60.0, 1000.0, 10.0)     # no rounding drift
+        units.set_system("Imperial")
+        speed.lineEdit().setText("200 kt")
+        speed.interpretText()
+        assert speed.value() == pytest.approx(200 * 0.514444, rel=1e-4)
+        units.set_system("Custom", {"mass": "Imperial"})
+        assert units.spin_conversion("kg")[1] == "lb" and units.spin_conversion("m/s")[1] == "m/s"
+        assert units.spin_conversion("m/s", 8000.0) == (1.0, "m/s")
+        units.set_system("Imperial")
+        assert units.spin_conversion("m/s", 8000.0)[1] == "ft/s"                # rocket speeds in ft/s
+        assert units.fmt_value(1000.0, "m", 0) == "3,281 ft"
+    finally:
+        units.set_system("SI", {})
+    del app

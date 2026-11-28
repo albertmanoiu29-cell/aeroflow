@@ -44,6 +44,7 @@ from ui.nozzle_tools import (
     widget_image, write_report,
 )
 from ui.supersonic_window import ValueSlider
+from ui.unit_spin import make_spin
 from visualization.nozzle_view import (
     AUTO_RESOLUTION, FLAMES, NOZZLE_RESOLUTIONS, EngineSetup, NField, NozzleView, default_resolution, flame_for,
     fmt_force,
@@ -110,17 +111,8 @@ CUSTOM = "Custom"
 
 def _dspin(lo: float, hi: float, val: float, dec: int = 2, suffix: str = "", step: float = 1.0,
            tip: str = "") -> QDoubleSpinBox:
-    sp = QDoubleSpinBox()
-    sp.setRange(lo, hi)
-    sp.setDecimals(dec)
-    sp.setSingleStep(step)
-    sp.setValue(val)
-    sp.setKeyboardTracking(False)            # commit on Enter / focus-out / arrows, not on every keystroke
+    sp = make_spin(lo, hi, val, dec, suffix, step, tip)
     sp.setAccelerated(True)
-    if suffix:
-        sp.setSuffix(" " + suffix)
-    if tip:
-        sp.setToolTip(tip)
     return sp
 
 

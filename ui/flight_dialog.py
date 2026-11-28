@@ -16,21 +16,12 @@ from config.theme import PALETTE, mono_font
 from core.flight import Aircraft, FlightModel, default_radius_of_gyration, handling_notes
 from core.results import PolarData
 from ui.cfd_panel import button
+from ui.unit_spin import make_spin
 from visualization.telemetry_charts import _card, _style_plot
 
 
 def _spin(lo: float, hi: float, val: float, dec: int, suffix: str, step: float, tip: str = "") -> QDoubleSpinBox:
-    sp = QDoubleSpinBox()
-    sp.setRange(lo, hi)
-    sp.setDecimals(dec)
-    sp.setSingleStep(step)
-    sp.setValue(val)
-    sp.setKeyboardTracking(False)
-    if suffix:
-        sp.setSuffix(" " + suffix)
-    if tip:
-        sp.setToolTip(tip)
-    return sp
+    return make_spin(lo, hi, val, dec, suffix, step, tip)
 
 
 class FlightDialog(QDialog):
