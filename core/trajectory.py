@@ -101,6 +101,8 @@ class Flight:
     message: str
     staging: Optional[tuple[float, float, float]] = None     # (t, altitude, speed) at stage separation
     orbit: Optional[tuple[float, float]] = None               # (perigee, apogee) altitude, m
+    burnout_vt: float = 0.0           # horizontal (tangential) speed at the final burnout, m/s
+    burnout_vr: float = 0.0           # vertical speed at the final burnout, m/s
 
 
 def drag_coefficient(cd0: float, mach: float) -> float:
@@ -194,12 +196,14 @@ def fly(vehicle: Vehicle, thrust_at: Callable[[float, float], tuple[float, float
         out.append((t, r - R_EARTH, R_EARTH * math.atan2(X, Y), math.hypot(VX, VY), mach, qd,
                     (f - drag) / (m * G0), m, f))
 
+    bo_v = [0.0, 0.0]                              # (tangential, radial) speed at the final burnout
+
     def flight_from(a, bo, k_ap, msg_, orbit=None):
         k_q = int(np.argmax(a[:, 5]))
         return Flight(a[:, 0], a[:, 1], a[:, 2], a[:, 3], a[:, 4], a[:, 5], a[:, 6], a[:, 7], a[:, 8], bo[0], bo[1],
                       bo[2], float(a[k_q, 5]), float(a[k_q, 1]), float(a[:, 6].max()),
                       orbit[1] if orbit else float(a[k_ap, 1]), float(a[k_ap, 0]), float(a[k_ap, 2]), dv_ideal,
-                      g_loss, d_loss, twr, msg_, staging, orbit)
+                      g_loss, d_loss, twr, msg_, staging, orbit, bo_v[0], bo_v[1])
 
     while t < t_max:
         ax, ay, dm, f, drag, m, g, qd, mach, upf = accel(t, X, Y, VX, VY, mp)
@@ -228,6 +232,7 @@ def fly(vehicle: Vehicle, thrust_at: Callable[[float, float], tuple[float, float
             else:
                 burnout = (t, h, math.hypot(VX, VY))
                 _r, upx, upy, ex, ey = local(X, Y)
+                bo_v[0], bo_v[1] = VX * ex + VY * ey, VX * upx + VY * upy
                 orbit = orbit_from_state(h, VX * ex + VY * ey, VX * upx + VY * upy)
                 if orbit is not None:
                     record(0.0, 0.0, upper.dry_mass if upper else vehicle.dry_mass, 0.0, 0.0)

@@ -85,8 +85,11 @@ class MissionDialog(QDialog):
         b_opt.clicked.connect(self._optimise)
         b_max.clicked.connect(self._max_payload)
         b_fly.clicked.connect(self._fly)
+        b_asc = button("Optimise the ascent…", "", "", "Best pitch programme (launch angle, gravity-turn start), the "
+                       "Δv losses, and the landing burn of the first stage")
+        b_asc.clicked.connect(self._open_ascent)
         row = QHBoxLayout()
-        for b in (b_add, b_del, b_opt, b_max, b_fly):
+        for b in (b_add, b_del, b_opt, b_max, b_fly, b_asc):
             row.addWidget(b)
         row.addStretch(1)
         self.out = QLabel("")
@@ -166,7 +169,8 @@ class MissionDialog(QDialog):
             cb, n, p, d = (self.table.cellWidget(r, c) for c in range(4))
             rows.append({"engine": cb.currentText(), "engines": n.value(), "propellant_t": p.value(), "dry_t": d.value()})
         return {"rows": rows, "payload": self.payload.value(), "orbit": self.orbit.value(),
-                "losses": self.losses.value(), "diameter": self.diam.value()}
+                "losses": self.losses.value(), "diameter": self.diam.value(), "launch_angle": self.launch_angle,
+                "turn_speed": self.turn_speed}
 
     def set_state(self, st: dict) -> None:
         if not isinstance(st, dict) or not st.get("rows"):
@@ -181,6 +185,8 @@ class MissionDialog(QDialog):
         for w, key in ((self.payload, "payload"), (self.orbit, "orbit"), (self.losses, "losses"), (self.diam, "diameter")):
             if key in st:
                 w.setValue(float(st[key]))
+        self.launch_angle = float(st.get("launch_angle", 89.0))
+        self.turn_speed = float(st.get("turn_speed", 120.0))
         self.recompute()
 
     def _remove_row(self) -> None:
@@ -214,8 +220,29 @@ class MissionDialog(QDialog):
     def _max_payload(self) -> None:
         self.payload.setValue(ms.max_payload(self.stages(), self.orbit.value(), self.losses.value()) / 1e3)
 
+    launch_angle = 89.0
+    turn_speed = 120.0
+
+    def _open_ascent(self) -> None:
+        from ui.ascent_dialog import AscentDialog
+
+        dlg = getattr(self, "_ascent", None)
+        if dlg is None:
+            dlg = AscentDialog(self.stages, lambda: self.payload.value() * 1e3, self.diam.value,
+                               self.use_programme, self)
+            self._ascent = dlg
+        dlg.a0.setValue(self.launch_angle)
+        dlg.v0.setValue(self.turn_speed)
+        dlg.show()
+        dlg.raise_()
+
+    def use_programme(self, launch_angle: float, turn_speed: float) -> None:
+        """Fly with an optimised pitch programme from now on."""
+        self.launch_angle, self.turn_speed = float(launch_angle), float(turn_speed)
+        self._fly()
+
     def _fly(self) -> None:
-        fl = ms.fly(self.stages(), self.payload.value() * 1e3, self.diam.value())
+        fl = ms.fly(self.stages(), self.payload.value() * 1e3, self.diam.value(), self.launch_angle, self.turn_speed)
         self.c_alt.setData(fl.downrange / 1e3, fl.altitude / 1e3)
         self._flight_msg = fl.message
         self.recompute()
@@ -239,7 +266,7 @@ class MissionDialog(QDialog):
                      + ("reaches orbit." if r.margin >= -1.0 else "does not reach orbit."))
         msg = getattr(self, "_flight_msg", "")
         if msg:
-            lines.append(f"Flight simulation: {msg}")
+            lines.append(f"Flight simulation (launch {self.launch_angle:.2f}°, turn at {self.turn_speed:.0f} m/s): {msg}")
         self.out.setText("\n".join(lines))
 
 

@@ -316,3 +316,30 @@ def test_weight_and_balance() -> None:
     assert wbal.Aircraft.from_dict(ac.to_dict()) == ac
     sample = {c.name: c for c in wbal.standard_cases(wbal.light_aircraft())}
     assert sample["Empty aircraft"].inside and not sample["Everything aboard, full fuel"].inside
+
+
+# -- trajectory optimisation and landing -------------------------------------------------------------------------
+from core import landing as land  # noqa: E402
+
+
+def test_landing_burn_matches_closed_form() -> None:
+    # no drag and an (almost) constant mass: h_ign = (v0² + 2 g h0) / (2 T / m)
+    ld = land.Lander(dry_mass=25000.0, propellant=1000.0, isp=1e7, cd=0.0)
+    r = land.suicide_burn(ld, 8000.0, 200.0)
+    t, m, g = ld.thrust * ld.throttle, 26000.0, 9.80665
+    assert r.ignition_altitude == pytest.approx((200.0 ** 2 + 2 * g * 8000.0) / (2 * t / m), abs=0.5)
+    assert abs(r.touchdown_speed) < 0.05
+    real = land.suicide_burn(land.Lander(), 5000.0)
+    assert abs(real.touchdown_speed) < 0.05 and 0 < real.propellant_used < 15000.0 and not real.can_hover
+
+
+def test_ascent_optimisation_cuts_losses() -> None:
+    from core import engine_db
+    from core import mission as ms
+
+    eng = next(e for e in engine_db.builtin() if e.name.startswith("Sea-level booster"))
+    vac = next(e for e in engine_db.builtin() if e.name.startswith("Vacuum upper stage"))
+    stages = [ms.StageSpec(eng, 9, 400000.0, 25000.0), ms.StageSpec(vac, 1, 100000.0, 4500.0)]
+    r = ms.optimise_ascent(stages, 10e3, 3.7, (89.0, 120.0), max_evals=12)
+    assert r.score >= r.start[2] and len(r.history) == 12 and r.history == sorted(r.history)
+    assert set(r.losses) == {"gravity", "drag", "steering"} and all(v >= 0 for v in r.losses.values())

@@ -162,5 +162,78 @@ def fly(stages: Sequence[StageSpec], payload: float, diameter: float = 3.0, laun
     return tj.fly(v, table(s1), up)
 
 
-__all__ = ["StageSpec", "StageResult", "MissionResult", "dv_to_orbit", "analyse", "max_payload", "optimise_split",
-           "fly"]
+# -- ascent optimisation ----------------------------------------------------------------------------------------
+@dataclass
+class AscentResult:
+    launch_angle: float
+    turn_speed: float
+    flight: object                 # core.trajectory.Flight
+    score: float                   # m/s: burnout speed above circular speed (negative: short of orbit)
+    losses: dict                   # gravity, drag, steering (m/s)
+    start: tuple                   # (launch angle, turn speed, score, losses) of the start
+    history: list = field(default_factory=list)
+    cancelled: bool = False
+
+
+def ascent_losses(fl) -> dict:
+    """Gravity, drag and steering losses: ideal Δv = burnout speed + the three losses (non-rotating Earth)."""
+    steering = fl.dv_ideal - fl.gravity_loss - fl.drag_loss - fl.burnout_speed
+    return {"gravity": fl.gravity_loss, "drag": fl.drag_loss, "steering": max(steering, 0.0)}
+
+
+def ascent_score(fl, min_altitude: float = 120e3) -> float:
+    """How close the burnout comes to a circular orbit: tangential speed minus circular speed at that altitude,
+    minus a penalty below ``min_altitude`` (the vehicle would re-enter); crashes score very low."""
+    if fl.message.startswith("The rocket hit") or fl.burnout_altitude <= 0.0:
+        return -1e4 + fl.burnout_speed
+    r = R_E + fl.burnout_altitude
+    vc = math.sqrt(MU / r)
+    short = max(min_altitude - fl.burnout_altitude, 0.0)
+    return fl.burnout_vt - vc - 0.02 * short - 0.3 * abs(fl.burnout_vr)
+
+
+def optimise_ascent(stages: Sequence[StageSpec], payload: float, diameter: float = 3.0, start=(89.0, 120.0),
+                    max_evals: int = 40, progress: Optional[Callable[[int, float, float, float], None]] = None,
+                    cancel: Optional[Callable[[], bool]] = None) -> AscentResult:
+    """Best launch (pitch-over) angle and gravity-turn start speed: Nelder-Mead on the flown ascent."""
+    from scipy.optimize import minimize
+
+    lo, hi = np.array([80.0, 20.0]), np.array([89.95, 400.0])
+    best = {"score": -math.inf, "x": np.array(start, float), "fl": None}
+    hist: list[float] = []
+    count = [0]
+
+    class _Stop(Exception):
+        pass
+
+    def f(z: np.ndarray) -> float:
+        if cancel is not None and cancel():
+            raise _Stop
+        x = np.clip(z, lo, hi)
+        fl = fly(stages, payload, diameter, float(x[0]), float(x[1]))
+        sc = ascent_score(fl) - 5.0 * float(np.sum(np.abs(z - x)))
+        count[0] += 1
+        if sc > best["score"]:
+            best.update(score=sc, x=x, fl=fl)
+        hist.append(best["score"])
+        if progress is not None:
+            progress(count[0], float(x[0]), float(x[1]), sc)
+        return -sc
+
+    fl0 = fly(stages, payload, diameter, *start)
+    s0 = ascent_score(fl0)
+    cancelled = False
+    try:
+        x0 = np.array(start, float)
+        minimize(f, x0, method="Nelder-Mead", options={
+            "maxfev": max_evals, "xatol": 0.02, "fatol": 1.0,
+            "initial_simplex": np.array([x0, x0 + [-1.0, 0.0], x0 + [0.0, 60.0]])})
+    except _Stop:
+        cancelled = True
+    fl = best["fl"] or fl0
+    return AscentResult(float(best["x"][0]), float(best["x"][1]), fl, best["score"], ascent_losses(fl),
+                        (start[0], start[1], s0, ascent_losses(fl0)), hist, cancelled)
+
+
+__all__ = ["AscentResult", "StageSpec", "StageResult", "MissionResult", "dv_to_orbit", "analyse", "ascent_losses",
+           "ascent_score", "max_payload", "optimise_split", "fly", "optimise_ascent"]
