@@ -1158,5 +1158,9 @@ def make_logo_pixmap(size: int = 32) -> QPixmap:
 
 
 def make_logo_icon(size: int = 32) -> QIcon:
-    """Return the logo as a :class:`QIcon` (window / taskbar icon)."""
-    return QIcon(make_logo_pixmap(size))
+    """Return the logo as a :class:`QIcon` (window / taskbar icon), drawn at every size Windows asks for so the
+    taskbar, Alt+Tab and the title bar all get a sharp image."""
+    icon = QIcon()
+    for s in sorted({16, 20, 24, 32, 40, 48, 64, 96, 128, 256, int(size)}):
+        icon.addPixmap(make_logo_pixmap(s))
+    return icon

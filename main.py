@@ -157,6 +157,23 @@ def _splash_messenger(app, splash):  # noqa: ANN001, ANN202
     return say
 
 
+#: Windows taskbar identity. Without it the window is grouped under pythonw.exe and shows Python's icon; with it
+#: the taskbar shows the AeroFlow logo (and pinned shortcuts from the installer, which carry the same ID, group with
+#: the running window).
+WINDOWS_APP_ID = "AeroFlow.Studio"
+
+
+def _set_windows_app_id() -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(WINDOWS_APP_ID)
+    except Exception:  # noqa: BLE001 - cosmetic only
+        pass
+
+
 def main() -> int:
     """Start the application and return its exit code."""
     _prepare_environment()
@@ -179,6 +196,7 @@ def main() -> int:
             os.environ["QT_SCALE_FACTOR"] = f"{scale:g}"
     except Exception:  # noqa: BLE001 - never block start-up over a preference
         pass
+    _set_windows_app_id()
     app = QApplication(sys.argv)
 
     from config.settings import APP_ID, APP_NAME, APP_VERSION

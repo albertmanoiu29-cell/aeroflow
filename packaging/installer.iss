@@ -95,9 +95,9 @@ Type: filesandordirs; Name: "{app}\utils\__pycache__"
 Type: filesandordirs; Name: "{app}\visualization\__pycache__"
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Comment: "Aerodynamics simulation studio"
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Comment: "Aerodynamics simulation studio"; AppUserModelID: "AeroFlow.Studio"
 Name: "{autoprograms}\{#AppName} - repair libraries"; Filename: "{app}\setup_windows.bat"; WorkingDir: "{app}"; IconFilename: "{app}\aeroflow.ico"; Comment: "Re-run the library setup (fixes a damaged installation)"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon; AppUserModelID: "AeroFlow.Studio"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent; Check: SetupSucceeded
