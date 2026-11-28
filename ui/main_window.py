@@ -484,6 +484,8 @@ class MainWindow(QMainWindow):
         a(m_file, "Save screenshot (transparent background)…", lambda: self.screenshot_dialog(transparent=True),
           "Ctrl+Shift+S", "4K PNG of the 3-D view without background or floor - for slides and papers")
         a(m_file, "Record animation (MP4 / GIF)…", self.record_gif, "", "Rotating flow animation")
+        a(m_file, "Record any window with a title card…", self.open_recorder, "Ctrl+Alt+R",
+          "Film a lab, a tool window, the 3-D view or the charts as MP4 or GIF, opened by a title card")
         m_file.addSeparator()
         a(m_file, "Export flow field (ParaView / VTK)…", self.export_vtk, "",
           "Flow field, surface Cp and streamlines as a VTK multiblock (.vtm)")
@@ -2267,6 +2269,32 @@ class MainWindow(QMainWindow):
             from ui.window_memory import remember
 
             remember(dlg, "libraries")
+        dlg.show()
+        dlg.raise_()
+
+    def _record_sources(self) -> list:
+        out = [("Main window: current page", self.stack.currentWidget()), ("Main window: whole window", self),
+               ("3-D view", self.cfd_view), ("Polar charts", self.polar_big)]
+        for key, title in (("supersonic", "Supersonic Lab"), ("nozzle", "Rocket Nozzle Lab")):
+            win = self._lab_window(key)
+            if win is not None:
+                out.append((title, win))
+        for _key, dlg in list(self._tools.items()):
+            try:
+                if dlg.isVisible() and type(dlg).__name__ != "RecordDialog":
+                    out.append((dlg.windowTitle().split(" — ")[0], dlg))
+            except RuntimeError:
+                continue
+        return out
+
+    def open_recorder(self) -> None:
+        from ui.record_dialog import RecordDialog
+
+        dlg = getattr(self, "_recorder_dlg", None)
+        if dlg is None:
+            dlg = RecordDialog(self._record_sources, self.notify, self)
+            self._recorder_dlg = dlg
+        dlg._fill()
         dlg.show()
         dlg.raise_()
 

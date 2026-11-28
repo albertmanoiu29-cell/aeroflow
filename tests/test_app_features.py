@@ -141,3 +141,32 @@ def test_chart_annotations() -> None:
     annotations.clear(pw)
     assert annotations.count(pw) == 0
     del app
+
+
+def test_window_recorder_writes_title_card_and_frames(tmp_path: Path) -> None:
+    import time
+
+    from PySide6.QtWidgets import QApplication, QLabel
+
+    app = QApplication.instance() or QApplication([])
+    from visualization.animation import WindowRecorder, title_card
+
+    card = title_card(320, 180, "Title", "sub")
+    assert card.shape == (180, 320, 3) and card.max() > 100           # text drawn on the dark card
+    lbl = QLabel("recording")
+    lbl.resize(200, 100)
+    lbl.show()
+    out = tmp_path / "clip.mp4"                                       # (GIF merges identical frames)
+    rec = WindowRecorder(lbl, out, seconds=0.5, fps=10, title="T", card_seconds=0.5)
+    done = []
+    rec.finished.connect(lambda p, e: done.append((p, e)))
+    rec.start()
+    t0 = time.time()
+    while not done and time.time() - t0 < 20:
+        app.processEvents()
+    assert done and done[0][0] == out and done[0][1] == ""
+    import imageio.v3 as iio
+
+    frames = iio.imread(out, index=None)
+    assert len(frames) >= 5 + 5                                       # 0.5 s of card + 0.5 s of recording
+    lbl.close()
