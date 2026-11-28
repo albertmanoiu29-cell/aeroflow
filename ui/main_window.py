@@ -594,6 +594,8 @@ class MainWindow(QMainWindow):
           "Cp distribution, lift curve, stall estimate and drag polar of a NACA or imported airfoil")
         a(m_tools, "Aircraft design (sizing, stability, performance)…", self.open_aircraft_tool, "Ctrl+Shift+D",
           "Wing and tail sizing, static margin, thrust required vs available, climb, range and endurance")
+        a(m_tools, "Material and propellant libraries…", self.open_libraries, "",
+          "Built-in and your own materials (metals, composites, ablators) and propellants; import and export them")
         a(m_tools, "Weight and balance…", self.open_weight_balance, "",
           "Loading sheet: masses and arms, the CG envelope, the standard loading cases, the fuel line and the static "
           "margin")
@@ -2123,6 +2125,16 @@ class MainWindow(QMainWindow):
         dlg.show()
         dlg.raise_()
         return dlg
+
+    def open_libraries(self) -> None:
+        from ui.library_dialog import LibraryDialog
+
+        dlg = getattr(self, "_libraries", None)
+        if dlg is None:
+            dlg = LibraryDialog(self)
+            self._libraries = dlg
+        dlg.show()
+        dlg.raise_()
 
     def open_slipstream(self) -> None:
         from ui.slipstream_dialog import SlipstreamDialog

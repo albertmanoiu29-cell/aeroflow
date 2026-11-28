@@ -45,9 +45,19 @@ class CycleTab(QWidget):
         self.burn = _spin(1.0, 1000.0, 150.0, 0, "s", 10.0, "Burn time (tank and battery sizing)")
         self.heat = _spin(0.0, 500.0, 0.0, 2, "MW", 0.5, "Heat the fuel picks up in the cooling jacket (expander "
                           "cycle). 0: taken from the Heat tab's total")
+        self.tank = QComboBox()
+        self.tank.setToolTip("Tank material of the pressure-fed cycle (from the material library)")
+        try:
+            from core import materials as mt
+
+            self._tank_mats = {m.name: m for m in mt.tank_materials()}
+        except Exception:  # noqa: BLE001
+            self._tank_mats = {}
+        self.tank.addItems(list(self._tank_mats) or ["Aluminium 2219-T87"])
+        self.tank.setCurrentText("Aluminium 2219-T87")
         self.controls = _grid([("Cycle", self.cycle), ("Pump efficiency", self.eta_p), ("Turbine efficiency",
                                self.eta_t), ("Turbine inlet", self.t_turb), ("GG pressure ratio", self.pr_gg),
-                               ("Burn time", self.burn), ("Jacket heat", self.heat)])
+                               ("Burn time", self.burn), ("Jacket heat", self.heat), ("Tank material", self.tank)])
         self.p_isp = _plot("", "delivered Isp (s)", legend=False)
         self.p_isp.getPlotItem().getAxis("bottom").setTicks([[(i, SHORT[n]) for i, n in enumerate(ec.CYCLES)]])
         self.bars_ok = pg.BarGraphItem(x=[], height=[], width=0.6, brush=pg.mkBrush(PALETTE.cyan))
@@ -81,6 +91,7 @@ class CycleTab(QWidget):
         for w in (self.eta_p, self.eta_t, self.t_turb, self.pr_gg, self.burn, self.heat):
             w.valueChanged.connect(lambda _v: self._timer.start())
         self.cycle.currentIndexChanged.connect(lambda _i: self._timer.start())
+        self.tank.currentIndexChanged.connect(lambda _i: self._timer.start())
         self._lab_heat = 0.0
 
     def set_engine(self, propellant: str, of: Optional[float], pc: float, mdot: float, isp_vac: float,
@@ -106,9 +117,11 @@ class CycleTab(QWidget):
         from dataclasses import replace
 
         heat = self.heat.value() * 1e6 if self.heat.value() > 0 else self._lab_heat
+        mat = self._tank_mats.get(self.tank.currentText())
+        tank = {"tank_strength": mat.yield_strength, "tank_density": mat.density} if mat is not None else {}
         return replace(self._inputs, eta_pump=self.eta_p.value(), eta_turbine=self.eta_t.value(),
                        turbine_temperature=self.t_turb.value(), gg_pressure_ratio=self.pr_gg.value(),
-                       burn_time=self.burn.value(), heat_load=heat)
+                       burn_time=self.burn.value(), heat_load=heat, **tank)
 
     def refresh(self) -> None:
         c = self._current()
@@ -162,7 +175,7 @@ def _describe(r: ec.CycleResult, c: ec.CycleInputs) -> str:
     if "preburner_pressure" in x:
         lines.append(f"preburner / turbine inlet at {mpa(x['preburner_pressure'])}")
     if "tank_mass" in x:
-        lines.append(f"tanks at {mpa(x['tank_pressure'])}: ≈ {x['tank_mass']:,.0f} kg of aluminium for "
+        lines.append(f"tanks at {mpa(x['tank_pressure'])}: ≈ {x['tank_mass']:,.0f} kg of tank material for "
                      f"{x['propellant_volume']:.1f} m³, helium ≈ {x['helium_mass']:,.0f} kg")
     if "battery_mass" in x:
         lines.append(f"electric power {x['electric_power'] / 1e6:.2f} MW: batteries ≈ {x['battery_mass']:,.0f} kg "

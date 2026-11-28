@@ -503,6 +503,12 @@ class NozzleWindow(QMainWindow):
     def _card_propellant(self) -> QWidget:
         card = AccordionCard("Propellant")
         self.prop = QComboBox()
+        try:                                          # your propellants from the library
+            from core.materials import register_user_propellants
+
+            register_user_propellants()
+        except Exception:  # noqa: BLE001 - a damaged library file must not break the lab
+            pass
         for name in nz.PROPELLANTS:
             self.prop.addItem(name)
         self.prop.addItem(CUSTOM)

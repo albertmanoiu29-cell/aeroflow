@@ -62,8 +62,10 @@ class EntryDialog(QDialog):
         self.bank = _spin(0.0, 180.0, 0.0, 0, "°", 5.0, "Bank angle: 0 = lift up, 90 = sideways, 180 = lift down")
         self.end_alt = _spin(0.0, 500.0, 10.0, 1, "km", 1.0, "Stop at this altitude (parachute deployment)")
         self.ablator = QComboBox()
-        self.ablator.addItems(list(en.ABLATORS))
+        self.ablator.addItems(list(self._ablators()))
         self.ablator.setCurrentText("Avcoat")
+        self.ablator.setToolTip("Heat-shield material (your own ablators come from Tools ▸ Material and "
+                                "propellant libraries)")
         self.bond = _spin(300.0, 800.0, 523.0, 0, "K", 10.0, "Bond-line (structure) temperature limit")
         self.margin = _spin(1.0, 3.0, 1.3, 2, "×", 0.05, "Thickness margin")
         self.glimit = _spin(2.0, 50.0, 10.0, 1, "g", 1.0, "g-load limit for the steep edge of the corridor")
@@ -138,6 +140,20 @@ class EntryDialog(QDialog):
         self._loading = False
         self._on_scenario()
 
+    @staticmethod
+    def _ablators() -> dict:
+        """The built-in ablators plus those of the material library."""
+        out = dict(en.ABLATORS)
+        try:
+            from core import materials as mt
+
+            for m in mt.ablators():
+                out[m.name] = en.Ablator(m.name, m.density, m.heat_of_ablation, m.conductivity, m.heat_capacity,
+                                         m.emissivity, m.max_heat_flux)
+        except Exception:  # noqa: BLE001 - a damaged library file must not break the tool
+            pass
+        return out
+
     def _changed(self, *_a) -> None:
         if self._loading:
             return
@@ -201,7 +217,7 @@ class EntryDialog(QDialog):
         self.c_dp.setData(tr.t, tr.dyn_pressure / 1e3)
         self.c_mach.setData(tr.t, tr.mach / 2.0)
         self.c_r.setData(tr.downrange / 1e3, km)
-        ab = en.ABLATORS[self.ablator.currentText()]
+        ab = self._ablators().get(self.ablator.currentText()) or en.ABLATORS["Avcoat"]
         sh = en.size_shield(tr, ab, self.bond.value(), margin=self.margin.value())
         lines = [
             f"{b.name} on {p.name}: ballistic coefficient {b.ballistic_coefficient:.0f} kg/m²",

@@ -57,3 +57,32 @@ def test_script_console_runs_code_and_reports_errors() -> None:
     assert "af.solve" in con.api.help()
     con.close()
     del app
+
+
+def test_material_and_propellant_libraries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from core import materials as mt
+    from core import nozzle as nz
+
+    monkeypatch.setattr(mt, "_path", lambda kind: tmp_path / f"{kind}.json")
+    assert any(m.name == "PICA" for m in mt.ablators()) and all(m.builtin for m in mt.materials())
+    mine = mt.Material("My ablator", "Ablator", 300.0, heat_of_ablation=20e6, max_heat_flux=5e6)
+    mt.save_user("materials", [mine])
+    assert mt.find_material("My ablator") is not None and not mt.find_material("My ablator").builtin
+    assert any(m.name == "My ablator" for m in mt.ablators())
+    # a user entry with a built-in's name replaces it
+    mt.save_user("materials", [mine, mt.Material("PICA", "Ablator", 999.0, heat_of_ablation=1e6)])
+    assert mt.find_material("PICA").density == 999.0
+    # export / import round trip
+    out = mt.export_file("materials", [mine], tmp_path / "share.json")
+    mt.save_user("materials", [])
+    assert [m.name for m in mt.import_file("materials", out)] == ["My ablator"]
+    assert mt.find_material("My ablator").density == 300.0
+    # propellants reach the nozzle lab's list
+    mt.save_user("propellants", [mt.PropellantEntry("Test prop", gamma=1.25, molar_mass=20.0,
+                                                    chamber_temperature=3100.0)])
+    try:
+        assert mt.register_user_propellants() == 1 and nz.PROPELLANTS["Test prop"].gamma == 1.25
+    finally:
+        nz.PROPELLANTS.pop("Test prop", None)
+    (tmp_path / "materials.json").write_text("{ broken", encoding="utf-8")
+    assert mt.load_user("materials") == []                                 # a damaged file is ignored
