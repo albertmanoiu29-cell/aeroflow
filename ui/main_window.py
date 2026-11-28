@@ -111,6 +111,7 @@ class MainWindow(QMainWindow):
         self._experimental: list = []                       # imported measured polars (core.expdata)
         self._elevator_power: Optional[float] = None        # Cm_δe from the control-surface tool
         self._flight_dlg: Optional[Any] = None
+        self._share: Optional[Any] = None                   # local-network share server (core.share_server)
         self._supersonic: Optional[Any] = None              # the Supersonic Lab window (created on demand)
         self._nozzle: Optional[Any] = None                  # the Rocket Nozzle Lab window (created on demand)
         self._tools: dict[str, Any] = {}                    # open tool windows by key
@@ -473,6 +474,9 @@ class MainWindow(QMainWindow):
         a(m_file, "Combined report (PDF)…", self.export_combined_report, "Ctrl+Shift+R",
           "One report with a title page, your logo and notes, combining the wind tunnel, polar, labs and open tools")
         a(m_file, "Export polar CSV…", self.export_csv, "", "The last polar sweep as CSV")
+        a(m_file, "Share on the local network…", self.open_share, "",
+          "Give people on your network a link to chosen reports, PDFs, charts and videos - read-only, nothing "
+          "uploaded")
         a(m_file, "Import experimental data…", self.import_experimental, "",
           "Overlay measured polars (CSV, TSV or XFOIL polar files) with error bars on the polar charts")
         a(m_file, "Export run history CSV…", self._export_runs, "", "Every solve of this session as CSV")
@@ -2099,6 +2103,14 @@ class MainWindow(QMainWindow):
 
         self._show_tool("wb", WeightBalanceDialog, from_design)
 
+    def open_share(self) -> None:
+        from core.share_server import ShareServer
+        from ui.share_dialog import ShareDialog
+
+        if self._share is None:
+            self._share = ShareServer(f"{APP_NAME} - shared results")
+        self._show_tool("share", ShareDialog, self._share, self.export_combined_report)
+
     def open_slipstream(self) -> None:
         from ui.slipstream_dialog import SlipstreamDialog
 
@@ -2718,6 +2730,8 @@ class MainWindow(QMainWindow):
         self._closing = True
         log.info("Shutting down…")
         self._save_layout()
+        if self._share is not None:
+            self._share.stop()
         try:
             self.cfd_view.set_animation_paused(True)
             self.lab_view.shutdown()
