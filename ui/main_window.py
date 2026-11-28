@@ -547,6 +547,14 @@ class MainWindow(QMainWindow):
             m_view.addAction(act)
             self.addAction(act)
         a(m_view, "Reset panel layout", self._reset_layout)
+        m_scr = m_view.addMenu("Windows and screens")
+        a(m_scr, "Move the active window to the next screen", self.move_to_next_screen, "Ctrl+Alt+Right",
+          "Send the window you are using (a tool, a lab, or the main window) to your next monitor")
+        a(m_scr, "Pop the lab out into its own window", self.pop_out_lab, "Ctrl+Alt+Up",
+          "Take the Supersonic or Nozzle Lab out of the main window - e.g. to put it on a second screen")
+        a(m_scr, "Put the lab back into the main window", self.dock_lab, "Ctrl+Alt+Down")
+        a(m_scr, "Forget window positions", self._forget_windows, "",
+          "Tools and labs open at their default places again")
         self.m_layouts = m_view.addMenu("Layouts")
         self.m_layouts.aboutToShow.connect(self._fill_layouts_menu)
         self._fill_layouts_menu()
@@ -1502,6 +1510,72 @@ class MainWindow(QMainWindow):
         self._present_lab("nozzle", win)
 
     # -- labs: their own windows, or pages of the main window -----------------------------------------
+    # -- windows and screens ----------------------------------------------------------------------------
+    def _lab_window(self, key: str) -> Any:
+        return self._supersonic if key == "supersonic" else self._nozzle
+
+    def pop_out_lab(self) -> Any:
+        """Move the lab shown as a page into its own window (remembered on which screen)."""
+        key = self._lab_page
+        if key is None:
+            self.notify("Open the Supersonic or Nozzle Lab first (Ctrl+4 / Ctrl+5).", "warning")
+            return None
+        win = self._lab_window(key)
+        self._leave_lab_page()
+        self.stack.removeWidget(win)
+        win.setParent(self, Qt.WindowType.Window)
+        win._aeroflow_windowed = True
+        from ui.window_memory import remember, restore_geometry
+
+        if not restore_geometry(win, f"lab/{key}"):
+            win.resize(1400, 880)
+        remember(win, f"lab/{key}", restore=False)
+        self._set_mode(self.mode)
+        win.show()
+        win.raise_()
+        win.activateWindow()
+        return win
+
+    def dock_lab(self) -> None:
+        """Put a lab that has its own window back into the main window."""
+        from PySide6.QtWidgets import QApplication
+
+        windowed = [k for k in ("supersonic", "nozzle")
+                    if self._lab_window(k) is not None and getattr(self._lab_window(k), "_aeroflow_windowed", False)]
+        if not windowed:
+            self.notify("No lab has its own window at the moment.", "info")
+            return
+        active = QApplication.activeWindow()
+        key = next((k for k in windowed if self._lab_window(k) is active), windowed[0])
+        win = self._lab_window(key)
+        win.hide()
+        win._aeroflow_windowed = False
+        win.setWindowFlags(Qt.WindowType.Widget)
+        self.stack.addWidget(win)
+        self._present_lab(key, win)
+        self.raise_()
+        self.activateWindow()
+
+    def move_to_next_screen(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        from ui.window_memory import next_screen
+
+        target = QApplication.activeWindow() or self
+        if target is self and self._lab_page is not None and len(QApplication.screens()) > 1:
+            target = self.pop_out_lab() or self
+        name = next_screen(target)
+        if name is None:
+            self.notify("Only one screen is connected.", "info")
+        else:
+            self.notify(f"Moved to {name}. It opens there again next time.")
+
+    def _forget_windows(self) -> None:
+        from ui.window_memory import forget_all
+
+        forget_all()
+        self.notify("Window positions forgotten.")
+
     def _labs_embedded(self) -> bool:
         v = self._settings().value("ui/labs_embedded", True)
         return v if isinstance(v, bool) else str(v).lower() not in ("false", "0")
@@ -1513,7 +1587,10 @@ class MainWindow(QMainWindow):
             win.setWindowFlags(Qt.WindowType.Widget)
             self.stack.addWidget(win)
         if self.stack.indexOf(win) < 0:
+            from ui.window_memory import remember
+
             win._aeroflow_windowed = True
+            remember(win, f"lab/{key}")
             win.show()
             win.raise_()
             win.activateWindow()
@@ -2066,6 +2143,9 @@ class MainWindow(QMainWindow):
             dlg.set_elevator_power(self._elevator_power)
         self._flight_dlg = dlg
         dlg.destroyed.connect(lambda _o=None: setattr(self, "_flight_dlg", None))
+        from ui.window_memory import remember
+
+        remember(dlg, "flight")
         dlg.show()
 
     def open_control_surfaces(self) -> None:
@@ -2163,6 +2243,9 @@ class MainWindow(QMainWindow):
         if dlg is None:
             dlg = ScriptConsole(self, self)
             self._console = dlg                          # hidden, not deleted, on close: keeps its variables
+            from ui.window_memory import remember
+
+            remember(dlg, "console")
         dlg.show()
         dlg.raise_()
         return dlg
@@ -2174,6 +2257,9 @@ class MainWindow(QMainWindow):
         if dlg is None:
             dlg = LibraryDialog(self)
             self._libraries = dlg
+            from ui.window_memory import remember
+
+            remember(dlg, "libraries")
         dlg.show()
         dlg.raise_()
 
@@ -2208,6 +2294,9 @@ class MainWindow(QMainWindow):
         self._tools[key] = dlg
         dlg.finished.connect(lambda _r, k=key, d=dlg: self._tool_closed(k, d))
         self._install_undo(dlg)
+        from ui.window_memory import remember
+
+        remember(dlg, f"tool/{key}")
         dlg.show()
         return dlg
 
