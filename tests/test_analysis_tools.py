@@ -170,3 +170,31 @@ def test_slipstream_momentum_and_effects() -> None:
     assert k(up) < k(down)                                              # wingtip props: inboard-up is better
     none = slp.interaction(w, 55.0, 1.225, [slp.Propeller(thrust=0.0, power=0.0)])
     assert none.powered.CL == pytest.approx(none.clean.CL)
+
+
+# -- atmospheric entry -------------------------------------------------------------------------------------------
+from core import entry as ent  # noqa: E402
+
+
+def test_ballistic_entry_matches_allen_eggers() -> None:
+    # exponential atmosphere, steep entry, huge planet radius: Allen & Eggers' assumptions
+    planet = ent.Planet("Exponential", 6371e5, 9.80665, 1.7415e-4, 1.225, 7200.0)
+    body = ent.Body("ball", 1.0, 1000.0, 1.0, 0.0, 0.5)
+    tr = ent.simulate(planet, body, ent.EntryState(7500.0, -45.0, 150e3, 0.0, 0.0, 50.0))
+    assert float(tr.g_load.max()) == pytest.approx(ent.allen_eggers_peak_g(planet, 7500.0, -45.0), rel=0.03)
+
+
+def test_entry_heating_and_shield() -> None:
+    earth = ent.PLANETS["Earth"]
+    assert float(earth.density(0.0)) == pytest.approx(1.225) and float(earth.density(50e3)) == pytest.approx(1.027e-3)
+    cap = ent.BODIES["Blunt capsule"]
+    leo = ent.simulate(earth, cap, ent.EntryState(7800.0, -1.5))
+    lunar = ent.simulate(earth, cap, ent.EntryState(11000.0, -6.5, 122e3, 45.0))
+    assert leo.outcome.startswith("slowed") and lunar.outcome.startswith("slowed")
+    assert float(leo.q_rad.max()) == 0.0 and float(lunar.q_rad.max()) > 0.0       # radiation only above 9 km/s
+    assert lunar.heat_load > 2 * leo.heat_load and 2 < float(leo.g_load.max()) < 4
+    s_leo = ent.size_shield(leo, ent.ABLATORS["PICA"])
+    s_lun = ent.size_shield(lunar, ent.ABLATORS["PICA"])
+    assert 0 < s_leo.recession < s_lun.recession and s_leo.total > s_leo.insulation
+    skip = ent.simulate(earth, cap, ent.EntryState(11000.0, -5.0))
+    assert skip.outcome.startswith("skipped")

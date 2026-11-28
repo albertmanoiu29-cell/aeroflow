@@ -605,6 +605,9 @@ class MainWindow(QMainWindow):
           "authority and the minimum control speed; sends the elevator power to Flight dynamics")
         a(m_tools, "Propeller-wing interaction (slipstream)…", self.open_slipstream, "",
           "How the propellers' slipstream changes the wing's spanwise lift, its lift and its drag")
+        a(m_tools, "Atmospheric entry (heating, g-load, heat shield)…", self.open_entry, "",
+          "Entry trajectory of a capsule or entry body at Earth, Mars or Titan: peak heating, g-load, the entry "
+          "corridor and the heat-shield thickness")
         a(m_tools, "Unsteady aerodynamics (dynamic stall, gusts, flutter)…", self.open_unsteady, "",
           "Pitching and plunging airfoils with dynamic stall, gust response and the flutter speed of a wing section")
 
@@ -2050,6 +2053,11 @@ class MainWindow(QMainWindow):
         from ui.slipstream_dialog import SlipstreamDialog
 
         self._show_tool("slipstream", SlipstreamDialog)
+
+    def open_entry(self) -> Any:
+        from ui.entry_dialog import EntryDialog
+
+        return self._show_tool("entry", EntryDialog)
 
     def open_unsteady(self) -> None:
         from ui.unsteady_dialog import UnsteadyDialog

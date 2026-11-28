@@ -189,6 +189,11 @@ class SupersonicWindow(QMainWindow):
             self.body.addItem(b_.value, b_)
         self.body.currentIndexChanged.connect(self._body_changed)
         body.add(self.body)
+        self.btn_entry = button("Entry trajectory and heat shield…", "ghost", "",
+                                "Fly this body through a planet's atmosphere: heating, g-load, the entry corridor "
+                                "and the heat-shield thickness")
+        self.btn_entry.clicked.connect(self._open_entry)
+        body.add(self.btn_entry)
         self.half = ValueSlider("Half-angle θ", 2.0, 35.0, 10.0, 0.5, "°", 1,
                                 "Wedge / diamond half-angle: how sharply the surface turns the flow. Beyond θmax "
                                 "the shock detaches from the nose.")
@@ -375,6 +380,26 @@ class SupersonicWindow(QMainWindow):
     def _load_airfoil_file(self, path: str) -> None:
         self.view.airfoil_file = path
         self._geometry_changed()
+
+    def _open_entry(self) -> None:
+        """The entry tool, starting from this lab's body when it is one of the entry bodies."""
+        from core.entry import BODIES
+
+        from PySide6.QtWidgets import QApplication
+
+        host = next((w for w in QApplication.topLevelWidgets() if hasattr(w, "open_entry")), None)
+        name = self.body.currentText()
+        if host is not None:
+            dlg = host.open_entry()
+        else:
+            from ui.entry_dialog import EntryDialog
+
+            dlg = EntryDialog(self)
+            dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+            dlg.show()
+        if name in BODIES:
+            dlg.scenario.setCurrentText("Custom")
+            dlg.body.setCurrentText(name)
 
     def _body_changed(self, *_a: object) -> None:
         self._sync_body_ui()
