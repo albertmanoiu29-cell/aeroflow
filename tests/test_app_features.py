@@ -35,3 +35,25 @@ def test_share_server_serves_only_chosen_files(tmp_path: Path) -> None:
     finally:
         s.stop()
     assert not s.running
+
+
+def test_script_console_runs_code_and_reports_errors() -> None:
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    from ui.script_console import ScriptConsole
+
+    class FakeWindow:
+        pass
+
+    con = ScriptConsole(FakeWindow())
+    assert con.execute("x = 6 * 7\nprint('x is', x)")
+    assert con.execute("x + 1") and con.ns["_"] == 43
+    assert not con.execute("1 / 0")
+    text = con.out.toPlainText()
+    assert "x is 42" in text and "43" in text and "ZeroDivisionError" in text and "script_console" not in text
+    assert con.execute("r = unsteady.flutter(unsteady.TypicalSection()); print(round(r.flutter_speed, 2))")
+    assert "2.18" in con.out.toPlainText()
+    assert "af.solve" in con.api.help()
+    con.close()
+    del app

@@ -607,6 +607,8 @@ class MainWindow(QMainWindow):
           "Longitudinal stability from the last polar")
         a(m_tools, "Propeller analysis (BEM)…", self.open_propeller_tool, "", "Blade-element momentum theory")
         m_tools.addSeparator()
+        a(m_tools, "Scripting console (Python)…", self.open_console, "Ctrl+Shift+J",
+          "Automate the program in Python: af.solve(), af.polar(), the physics modules and NumPy")
         a(m_tools, "Shape optimisation (airfoil, wing)…", self.open_shape_opt, "",
           "Let the program change an airfoil (NACA family or free CST shape) or a wing's taper and twist for the "
           "best L/D, endurance or CL,max within your constraints")
@@ -2110,6 +2112,17 @@ class MainWindow(QMainWindow):
         if self._share is None:
             self._share = ShareServer(f"{APP_NAME} - shared results")
         self._show_tool("share", ShareDialog, self._share, self.export_combined_report)
+
+    def open_console(self) -> None:
+        from ui.script_console import ScriptConsole
+
+        dlg = getattr(self, "_console", None)          # kept apart from the tools: not saved in projects
+        if dlg is None:
+            dlg = ScriptConsole(self, self)
+            self._console = dlg                          # hidden, not deleted, on close: keeps its variables
+        dlg.show()
+        dlg.raise_()
+        return dlg
 
     def open_slipstream(self) -> None:
         from ui.slipstream_dialog import SlipstreamDialog
