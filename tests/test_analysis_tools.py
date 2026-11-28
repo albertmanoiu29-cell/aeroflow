@@ -73,3 +73,43 @@ def test_compare_rms() -> None:
     d = expdata.parse("alpha,CL\n0,0.2\n4,0.6\n", "d")
     rms = expdata.compare(d, np.array([-4.0, 8.0]), {"cl": np.array([-0.2, 1.0])})
     assert rms["cl"] == pytest.approx(0.0, abs=1e-12)
+
+
+# -- unsteady aerodynamics ---------------------------------------------------------------------------------------
+from core import unsteady as us  # noqa: E402
+
+
+def test_theodorsen_values() -> None:
+    assert us.theodorsen(0.0) == 1.0
+    c = us.theodorsen(0.1)
+    assert c.real == pytest.approx(0.8319, abs=1e-3) and c.imag == pytest.approx(-0.1723, abs=1e-3)
+    assert abs(us.theodorsen(50.0) - 0.5) < 0.01
+
+
+def test_flutter_hodges_pierce_example() -> None:
+    r = us.flutter(us.TypicalSection(mu=20, a=-0.2, x_alpha=0.1, r2=0.24, sigma=0.4))
+    assert r.flutter_speed == pytest.approx(2.17, abs=0.04)        # Hodges & Pierce: about 2.17
+    assert r.divergence_speed == pytest.approx(math.sqrt(20 * 0.24 / 0.6))
+    # mass balance (CG on the elastic axis) and structural damping both raise the flutter speed
+    assert us.flutter(us.TypicalSection(x_alpha=0.0)).flutter_speed > r.flutter_speed or \
+        not math.isfinite(us.flutter(us.TypicalSection(x_alpha=0.0)).flutter_speed)
+    assert us.flutter(us.TypicalSection(zeta=0.02)).flutter_speed > r.flutter_speed
+
+
+def test_dynamic_stall_and_attached_limit() -> None:
+    sec = us.Section()
+    deep = us.oscillate(sec, us.Oscillation(10.0, 8.0, 0.0, 0.1))
+    assert deep.cl_max_dynamic > deep.cl_max_static * 1.05          # lift overshoot
+    small = us.oscillate(sec, us.Oscillation(2.0, 2.0, 0.0, 0.1))
+    assert np.max(np.abs(small.cl_ds - small.cl_theo)[small.last]) < 0.01
+    assert small.damping > 0.0                                       # attached pitching is damped
+
+
+def test_indicial_and_gust() -> None:
+    assert us.wagner(np.array([0.0]))[0] == pytest.approx(0.5) and us.kussner(np.array([0.0]))[0] == 0.0
+    sharp = us.gust(50.0, 1.0, 5.0, 10.0, "sharp", extra_chords=80.0)
+    assert sharp.cl[-1] == pytest.approx(2 * math.pi * 0.1, rel=0.01)
+    g = us.gust(50.0, 1.0, 5.0, 2.0)
+    assert g.peak < g.peak_qs                                        # a short gust is softened by the lag
+    dn, kg, _ = us.pratt_load_factor(100.0, 15.0, 3000.0, 1.5, 5.0)
+    assert 0.0 < kg < 0.88 and dn == pytest.approx(1.225 * 100 * 5 * kg * 15 / 6000)

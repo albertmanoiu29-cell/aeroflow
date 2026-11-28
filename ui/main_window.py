@@ -597,6 +597,9 @@ class MainWindow(QMainWindow):
         a(m_tools, "Flight dynamics (trim, modes, response)…", self.open_flight_dynamics, "",
           "Longitudinal stability from the last polar")
         a(m_tools, "Propeller analysis (BEM)…", self.open_propeller_tool, "", "Blade-element momentum theory")
+        m_tools.addSeparator()
+        a(m_tools, "Unsteady aerodynamics (dynamic stall, gusts, flutter)…", self.open_unsteady, "",
+          "Pitching and plunging airfoils with dynamic stall, gust response and the flutter speed of a wing section")
 
         m_help = mb.addMenu("&Help")
         a(m_help, "Help and shortcuts", self.show_help, "F1")
@@ -2013,6 +2016,11 @@ class MainWindow(QMainWindow):
         from ui.wing_dialog import WingDialog
 
         self._show_tool("wing", WingDialog)
+
+    def open_unsteady(self) -> None:
+        from ui.unsteady_dialog import UnsteadyDialog
+
+        self._show_tool("unsteady", UnsteadyDialog)
 
     # -- tool windows: one per kind, inputs remembered and saved in projects ------------------------
     def _show_tool(self, key: str, cls: Any, *args: Any) -> Any:
