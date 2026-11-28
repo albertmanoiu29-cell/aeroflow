@@ -142,3 +142,31 @@ def test_aircraft_control_power() -> None:
     assert csf.elevator_power(0.6, 4.5, 0.5) < 0 and csf.rudder_power(0.04, 1.5, 0.5) < 0
     v1 = csf.min_control_speed(4000, 2.0, 1.225, 16, 10, -0.0015, 25)
     assert csf.min_control_speed(16000, 2.0, 1.225, 16, 10, -0.0015, 25) == pytest.approx(2 * v1)
+
+
+# -- propeller-wing interaction ----------------------------------------------------------------------------------
+from core import slipstream as slp  # noqa: E402
+
+
+def test_wing_solver_matches_lifting_line() -> None:
+    w = slp.WingSpec(span=10.0, root_chord=1.0, taper=1.0, alpha=5.0, washout=0.0, alpha0=0.0)
+    r = slp.solve_wing(w, 50.0, 1.225)
+    helmbold = 2 * math.pi * 10 / (2 + math.sqrt(104)) * math.radians(5)
+    assert r.CL == pytest.approx(helmbold, rel=0.07)
+    assert 0.94 < r.CL ** 2 / (math.pi * 10 * r.CDi) < 1.0           # rectangular wing: e just under 1
+
+
+def test_slipstream_momentum_and_effects() -> None:
+    p = slp.Propeller()
+    s = slp.slipstream(p, 55.0, 1.225)
+    t = 1.225 * p.area * (55.0 + 0.5 * s.v_far) * s.v_far                # momentum theory: T = ṁ v
+    assert t == pytest.approx(p.thrust, rel=1e-9)
+    assert s.v_far / 2 < s.v_wing < s.v_far and s.radius_wing < p.radius
+    w = slp.WingSpec()
+    up = slp.interaction(w, 55.0, 1.225, [slp.Propeller(y=5.5, inboard_up=True)])
+    down = slp.interaction(w, 55.0, 1.225, [slp.Propeller(y=5.5, inboard_up=False)])
+    assert up.powered.CL > up.clean.CL
+    k = lambda it: it.powered.CDi / it.powered.CL ** 2  # noqa: E731
+    assert k(up) < k(down)                                              # wingtip props: inboard-up is better
+    none = slp.interaction(w, 55.0, 1.225, [slp.Propeller(thrust=0.0, power=0.0)])
+    assert none.powered.CL == pytest.approx(none.clean.CL)

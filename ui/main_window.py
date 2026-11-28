@@ -603,6 +603,8 @@ class MainWindow(QMainWindow):
         a(m_tools, "Control surfaces (hinge moments, roll and rudder power)…", self.open_control_surfaces, "",
           "Flap effectiveness and hinge moments from the panel method, stick forces, aileron roll rate, rudder "
           "authority and the minimum control speed; sends the elevator power to Flight dynamics")
+        a(m_tools, "Propeller-wing interaction (slipstream)…", self.open_slipstream, "",
+          "How the propellers' slipstream changes the wing's spanwise lift, its lift and its drag")
         a(m_tools, "Unsteady aerodynamics (dynamic stall, gusts, flutter)…", self.open_unsteady, "",
           "Pitching and plunging airfoils with dynamic stall, gust response and the flutter speed of a wing section")
 
@@ -2043,6 +2045,11 @@ class MainWindow(QMainWindow):
         from ui.wing_dialog import WingDialog
 
         self._show_tool("wing", WingDialog)
+
+    def open_slipstream(self) -> None:
+        from ui.slipstream_dialog import SlipstreamDialog
+
+        self._show_tool("slipstream", SlipstreamDialog)
 
     def open_unsteady(self) -> None:
         from ui.unsteady_dialog import UnsteadyDialog
