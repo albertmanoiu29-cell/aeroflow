@@ -25,6 +25,12 @@ Colour conventions are the same in every view:
 - **Speed:** the colour scale is centred on the freestream speed, so undisturbed air is the middle colour. Accelerated air is warm and slowed air (stagnation, wake) is cool.
 - **Pressure (Cp):** a diverging blue–white–red scale that is symmetric about Cp = 0. Blue is suction and red is high pressure.
 
+## Coming in the next release
+
+- **New analysis:** ground effect and tunnel corrections, unsteady aerodynamics and flutter, control surfaces, propeller slipstream, atmospheric entry, engine cycles and hybrid motors.
+- **Optimisation:** shape optimisation, inverse airfoil design, weight and balance, ascent and landing-burn optimisation.
+- **Workflow:** experimental data overlays, local-network sharing, a Python scripting console, material and propellant libraries, units everywhere, multi-monitor, notes, animation export, accessibility options, and a **portable zip** that runs without installing.
+
 ## What's new in 2.2
 
 - **Design of experiments** (Ctrl+Shift+E): several conditions varied together, main effects, response surface and optimum.

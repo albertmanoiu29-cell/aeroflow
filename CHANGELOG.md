@@ -3,6 +3,48 @@
 All notable changes to AeroFlow Studio. Versions follow [semantic versioning](https://semver.org/);
 download releases from the [Releases page](https://github.com/albertmanoiu29-cell/aeroflow/releases).
 
+## [Unreleased]
+
+New analysis tools, design optimisation, scripting, sharing, units everywhere, accessibility and a portable version.
+
+### Simulation
+- **Polar corrections:** ground effect for takeoff and landing (McCormick, Helmbold), and wind-tunnel wall corrections (blockage, downwash, streamline curvature) to bring measured data to free air.
+- **Unsteady aerodynamics:** pitching and plunging airfoils (Theodorsen) with dynamic-stall loops and pitch damping; gust response (Wagner, Küssner, Pratt's load factor); typical-section flutter and divergence (V-g and V-f diagrams).
+- **Control surfaces:** flap effectiveness and hinge moments from the panel method, stick forces, aileron roll rate, rudder authority and the one-engine-out minimum control speed. The elevator power goes straight into Flight dynamics.
+- **Propeller-wing interaction:** the slipstream's speed-up, contraction and swirl on a vortex-lattice wing; spanwise lift, lift and drag change, and the effect of the rotation direction.
+- **Atmospheric entry:** Earth, Mars and Titan entries of the Supersonic Lab's blunt bodies (button in the lab); stagnation heating, g-load, the entry corridor and heat-shield sizing.
+- **Engine cycles and hybrids (Nozzle Lab):**
+  - a Cycle tab with the turbopump power balance of pressure-fed, electric-pump, gas-generator, staged-combustion and expander cycles;
+  - a Hybrid tab with regression, port growth and the mixture-ratio shift.
+
+### Design and optimisation
+- **Shape optimisation:** reshapes an airfoil (NACA family or a free CST shape) for the best L/D, endurance or CL,max within thickness and moment limits, or a wing's taper and washout for the least drag with the stall kept off the tips.
+- **Inverse airfoil design:** drag the pressure distribution you want (or start from a laminar rooftop); the program finds the airfoil.
+- **Weight and balance:** loading sheet, CG envelope, standard loading cases, fuel-burn line and static margin.
+- **Trajectory optimisation (Mission planner):**
+  - the best pitch programme, with gravity, drag and steering losses;
+  - the landing burn of a returning first stage.
+
+### Data and workflow
+- **Experimental data:** import CSV, TSV or XFOIL polars, shown on the charts with error bars and RMS differences; saved in projects.
+- **Share on the local network:** give people a link to chosen reports, PDFs, charts and videos. It is read-only and nothing is uploaded.
+- **Scripting console (Ctrl+Shift+J):** Python inside the program. `af.solve()`, `af.polar()`, the physics modules and NumPy.
+- **Material and propellant libraries:** built-in entries plus your own, which you can import and export. They feed the heat-shield, tank and Nozzle Lab choices.
+- **Units everywhere:** SI, Imperial, Mixed (knots and feet) or Custom per quantity, in every tool and lab input.
+
+### Interface
+- **Multi-monitor:** windows remember their screen. Move the active window to the next screen (Ctrl+Alt+Right), and pop a lab out of the main window or put it back.
+- **Notes:** right-click any chart to pin a note or an arrow; pin labels on the 3-D view (Ctrl+Alt+N). Reports include them.
+- **Animation export (Ctrl+Alt+R):** film any lab, tool or view as MP4 or GIF, opened by a title card.
+- **Accessibility:**
+  - colour-blind-safe colours and colour maps, or high contrast;
+  - larger text;
+  - a strong focus outline and F6 between panels;
+  - screen-reader names for every input.
+
+### Distribution
+- **Portable version:** a zip with its own Python. It runs from any folder or USB stick, keeps everything in its `data` folder and installs nothing.
+
 ## [2.2.0] - 2026-11-28
 
 Faster ways to work: batch runs, comparisons, combined reports, undo everywhere, labs inside the main window, saved layouts, a guided tour and one-click updates.
