@@ -50,11 +50,11 @@ jobs:
             "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$dir`"", "/LOG=`"$log`"")
           # the installer starts the app after a silent install (as for one-click updates): stop it
           Get-Process -Name "AeroFlow Studio", pythonw, python -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Write-Host "Installer exit code: $($p.ExitCode)"
           if (Test-Path "$dir\setup.log") { Get-Content "$dir\setup.log" -Tail 40 }
           if ($p.ExitCode -ne 0) { Get-Content $log -Tail 60; throw "Installer exit code $($p.ExitCode) (10 = library setup failed)" }
-          $env:QT_QPA_PLATFORM = "offscreen"
-          $env:AEROFLOW_NO_UPDATE_CHECK = "1"
-          & "$dir\.venv\Scripts\python.exe" "$dir\main.py" --batch packaging/smoke_test.py
+          # no window: the runner has no GPU, so the 3-D views could not start (see packaging/smoke_test.py)
+          & "$dir\.venv\Scripts\python.exe" packaging/smoke_test.py "$dir"
           if ($LASTEXITCODE -ne 0) { throw "The installed program failed its smoke test" }
           Start-Process -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait
 
