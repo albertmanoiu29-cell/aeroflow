@@ -186,6 +186,9 @@ def main() -> int:
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtWidgets import QApplication
 
+    from config.portable import configure_settings
+
+    configure_settings()                       # portable copy: settings in data/settings, not the registry
     # Qt 6 enables high-DPI scaling automatically; pass fractional factors (125 %, 150 %) straight through.
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     try:                                       # the user's interface scale (Appearance), on top of Windows scaling

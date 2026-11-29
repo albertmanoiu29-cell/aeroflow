@@ -13,7 +13,7 @@ permissions:
 jobs:
   windows-installer:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -29,11 +29,20 @@ jobs:
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
 
+      - name: Python for the portable build
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Build launcher and installer
         shell: pwsh
         run: |
           ./packaging/build_release.ps1
           Copy-Item "dist/AeroFlow Studio.exe" "dist/AeroFlow.Studio.exe"
+
+      - name: Build the portable version
+        shell: pwsh
+        run: ./packaging/build_portable.ps1 -PythonVersion 3.12.10 -HostPython python
 
       - name: Release notes from CHANGELOG.md
         shell: pwsh
@@ -45,7 +54,7 @@ jobs:
           $rest = $lines[$start..($lines.Count - 1)]
           $end = ($rest | Select-String -Pattern "^## \[" | Select-Object -First 1).LineNumber
           $body = if ($end) { $rest[0..($end - 2)] } else { $rest }
-          $intro = "Download **AeroFlowStudio-Setup-$v.exe** below and run it (Windows 10/11, 64-bit; no admin rights needed)."
+          $intro = "Download **AeroFlowStudio-Setup-$v.exe** below and run it (Windows 10/11, 64-bit; no admin rights needed), or **AeroFlowStudio-Portable-$v.zip** to run it from a folder or USB stick without installing anything."
           ($intro, "", $body) | Set-Content -Encoding utf8 release_notes.md
 
       - name: Publish release assets
@@ -55,4 +64,5 @@ jobs:
           body_path: release_notes.md
           files: |
             dist/AeroFlowStudio-Setup-*.exe
+            dist/AeroFlowStudio-Portable-*.zip
             dist/AeroFlow.Studio.exe

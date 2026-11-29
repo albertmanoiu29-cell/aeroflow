@@ -207,3 +207,18 @@ def test_accessible_names_from_labels() -> None:
     assert first_focusable(w) is a
     w.close()
     del app
+
+
+def test_portable_mode_keeps_data_beside_the_program(monkeypatch: pytest.MonkeyPatch) -> None:
+    from config import portable, settings
+
+    portable.is_portable.cache_clear()
+    monkeypatch.setenv("AEROFLOW_PORTABLE", "1")
+    try:
+        assert portable.is_portable()
+        assert settings._user_data_root() == portable.app_root() / "data"
+    finally:
+        monkeypatch.setenv("AEROFLOW_PORTABLE", "0")
+        portable.is_portable.cache_clear()
+    assert not portable.is_portable()
+    portable.is_portable.cache_clear()

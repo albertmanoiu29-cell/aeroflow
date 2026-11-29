@@ -96,15 +96,25 @@ class UpdateDialog(QDialog):
         root.addWidget(self.bar)
         root.addWidget(self.status)
         buttons = QDialogButtonBox()
-        can_install = sys.platform == "win32" and bool(info.installer_url)
+        from config.portable import is_portable
+
+        self._portable = is_portable()
+        can_install = sys.platform == "win32" and bool(info.installer_url) and not self._portable
         self.btn_install = QPushButton("Update now")
         self.btn_install.setToolTip("Downloads the new version, checks it, installs it in the background and "
                                     "restarts AeroFlow Studio - no questions asked")
+        if self._portable:                    # a portable copy is replaced by the new zip, not installed over
+            self.btn_zip = QPushButton("Download the portable version")
+            self.btn_zip.setToolTip("Unzip it next to this one and copy your 'data' folder across")
+            self.btn_zip.setProperty("role", "primary")
+            self.btn_zip.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(info.portable_url or info.page_url)))
         self.btn_install.setProperty("role", "primary")
         self.btn_install.setVisible(can_install)
         self.btn_page = QPushButton("Open release page")
         self.btn_later = QPushButton("Later")
         buttons.addButton(self.btn_install, QDialogButtonBox.ButtonRole.AcceptRole)
+        if self._portable:
+            buttons.addButton(self.btn_zip, QDialogButtonBox.ButtonRole.AcceptRole)
         buttons.addButton(self.btn_page, QDialogButtonBox.ButtonRole.ActionRole)
         buttons.addButton(self.btn_later, QDialogButtonBox.ButtonRole.RejectRole)
         root.addWidget(buttons)

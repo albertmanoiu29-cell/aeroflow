@@ -43,6 +43,8 @@ class ReleaseInfo:
     installer_name: str = ""
     installer_size: int = 0
     installer_sha256: str = ""  # from GitHub's asset digest ("sha256:…"), when GitHub provides it
+    portable_url: str = ""      # the portable zip, if attached
+    portable_name: str = ""
 
 
 def parse_version(text: str) -> tuple[int, ...]:
@@ -79,6 +81,9 @@ def latest_release(timeout: float = 8.0) -> ReleaseInfo:
     setup = next((a for a in data.get("assets") or []
                   if str(a.get("name", "")).lower().endswith(".exe") and "setup" in str(a.get("name", "")).lower()),
                  None)
+    portable = next((a for a in data.get("assets") or []
+                     if str(a.get("name", "")).lower().endswith(".zip") and "portable" in str(a.get("name", "")).lower()),
+                    None)
     return ReleaseInfo(
         version=tag.lstrip("vV"),
         name=str(data.get("name") or tag),
@@ -88,6 +93,8 @@ def latest_release(timeout: float = 8.0) -> ReleaseInfo:
         installer_name=str(setup.get("name", "")) if setup else "",
         installer_size=int(setup.get("size", 0)) if setup else 0,
         installer_sha256=_sha256_of(setup),
+        portable_url=str(portable.get("browser_download_url", "")) if portable else "",
+        portable_name=str(portable.get("name", "")) if portable else "",
     )
 
 

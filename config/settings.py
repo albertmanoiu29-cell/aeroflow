@@ -266,7 +266,11 @@ class AppPaths:
 
 
 def _user_data_root() -> Path:
-    """Return the platform-specific per-user data directory."""
+    """Return the platform-specific per-user data directory (the ``data`` folder of a portable copy)."""
+    from config.portable import data_root, is_portable
+
+    if is_portable():
+        return data_root()
     if sys.platform.startswith("win"):
         base = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
     elif sys.platform == "darwin":

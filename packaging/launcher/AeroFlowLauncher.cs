@@ -3,6 +3,7 @@
 // A tiny native Windows program that sits next to main.py and starts the app with the private Python
 // environment (.venv) made by setup_windows.bat - without a console window. If the environment does not
 // exist yet it offers to run the setup; if the app stops right after starting it points to the log.
+// The portable version brings its own Python in runtime\ (used first when it is there).
 //
 // Build (no SDK needed, the C# compiler ships with Windows' .NET Framework):
 //   csc /target:winexe /win32icon:aeroflow.ico /r:System.Windows.Forms.dll /out:"AeroFlow Studio.exe" AeroFlowLauncher.cs
@@ -30,6 +31,10 @@ static class Launcher
         string dir = AppDomain.CurrentDomain.BaseDirectory;
         string main = Path.Combine(dir, "main.py");
         string pythonw = Path.Combine(dir, ".venv", "Scripts", "pythonw.exe");
+        string runtime = Path.Combine(dir, "runtime", "pythonw.exe");
+        bool portable = File.Exists(runtime);
+        if (portable)
+            pythonw = runtime;                            // the portable version: its own embedded Python
         string setup = Path.Combine(dir, "setup_windows.bat");
 
         if (!File.Exists(main))
@@ -83,8 +88,10 @@ static class Launcher
                 // Watch the start-up only: a crash in the first seconds is reported, then we step aside.
                 if (app.WaitForExit(20000) && app.ExitCode != 0)
                 {
-                    string logs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                                               "aeroflow_studio", "logs");
+                    string logs = portable && File.Exists(Path.Combine(dir, "portable.txt"))
+                        ? Path.Combine(dir, "data", "logs")
+                        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                                       "aeroflow_studio", "logs");
                     Error("AeroFlow Studio stopped while starting (exit code " + app.ExitCode + ").\n\n" +
                           "The log is in:\n" + logs + "\n\n" +
                           "Running run_windows.bat in the AeroFlow Studio folder shows the error messages; " +
