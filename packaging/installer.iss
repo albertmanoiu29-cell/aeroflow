@@ -204,9 +204,12 @@ begin
   WizardForm.ProgressGauge.Style := npbstMarquee;
   { The console shows the progress; PowerShell's Tee-Object also keeps it in setup.log for support. }
   { stderr is merged inside cmd (PowerShell 5.1 would print native stderr as red error records). }
+  { The batch file is called by its relative name (the working directory is the program folder):
+    PowerShell 5.1 mangles the quotes of a full path with spaces ("...\AeroFlow Studio\...") on the
+    way to cmd, which then fails with "'...\AeroFlow' is not recognized". }
   Cmd := '-NoProfile -ExecutionPolicy Bypass -Command "$env:AEROFLOW_UNATTENDED=''1''; ' +
          '$env:AEROFLOW_PYTHON=''' + PsQuote(Python) + '''; ' +
-         '& $env:ComSpec /c ''"' + PsQuote(ExpandConstant('{app}\setup_windows.bat')) + '" 2>&1'' | Tee-Object -FilePath ''' +
+         '& $env:ComSpec /c ''.\setup_windows.bat 2>&1'' | Tee-Object -FilePath ''' +
          PsQuote(ExpandConstant('{app}\setup.log')) + '''; exit $LASTEXITCODE"';
   if Exec('powershell.exe', Cmd, ExpandConstant('{app}'), SW_SHOW, ewWaitUntilTerminated, Code) and (Code = 0) then
     LibrariesOk := True

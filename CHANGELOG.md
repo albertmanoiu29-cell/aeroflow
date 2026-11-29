@@ -3,6 +3,11 @@
 All notable changes to AeroFlow Studio. Versions follow [semantic versioning](https://semver.org/);
 download releases from the [Releases page](https://github.com/albertmanoiu29-cell/aeroflow/releases).
 
+## [2.3.1] - 2026-11-29
+
+### Fixed
+- **Installer:** the library setup failed straight away with "'...\AeroFlow' is not recognized" when the program folder's path contains a space (the default `AeroFlow Studio` folder always does), so no Python environment was built and the app could not start. Installing 2.3.1 over an existing copy repairs it; "AeroFlow Studio - repair libraries" in the Start menu also works.
+
 ## [2.3.0] - 2026-11-29
 
 New analysis tools, design optimisation, scripting, sharing, units everywhere, accessibility and a portable version.
