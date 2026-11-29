@@ -26,7 +26,9 @@ from typing import Any, Optional
 
 MODULES = ("panel", "lifting_line", "boundary_layer", "entry", "unsteady", "corrections", "control_surface",
            "slipstream", "engine_cycles", "hybrid", "shape_opt", "inverse_design", "weight_balance", "landing",
-           "mission", "trajectory", "nozzle", "gasdynamics", "bem", "doe", "expdata", "materials")
+           "mission", "trajectory", "nozzle", "gasdynamics", "bem", "doe", "expdata", "materials", "wind_turbine",
+           "rotor", "transonic", "acoustics", "icing", "aeroheating", "drone", "glider", "aeroelastic", "stability",
+           "exporters", "airfoil_db", "validation")
 
 TOOLS = {"airfoil": "open_airfoil_tool", "aircraft": "open_aircraft_tool", "mission": "open_mission_tool",
          "wing": "open_wing_tool", "calc": "open_aero_calc", "propeller": "open_propeller_tool",
@@ -174,16 +176,23 @@ class AeroFlowAPI:
 
     def tool(self, name: str) -> Any:
         """Open a tool window by name (see af.tools()) and return it."""
+        from ui.extra_tools import EXTRA_TOOLS
+
         fn = TOOLS.get(name)
-        if fn is None:
-            raise ScriptError(f"No tool {name!r}; choose from {sorted(TOOLS)}")
-        getattr(self._w, fn)()
+        if fn is not None:
+            getattr(self._w, fn)()
+        elif name in EXTRA_TOOLS:
+            self._w.open_extra(name)
+        else:
+            raise ScriptError(f"No tool {name!r}; choose from {self.tools()}")
         self._pump(0.1)
         return self._w._tools.get(name)
 
     def tools(self) -> list[str]:
         """Names for af.tool()."""
-        return sorted(TOOLS)
+        from ui.extra_tools import EXTRA_TOOLS
+
+        return sorted(set(TOOLS) | set(EXTRA_TOOLS))
 
     @property
     def window(self) -> Any:

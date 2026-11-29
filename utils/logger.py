@@ -180,6 +180,13 @@ def install_exception_hooks() -> None:
             sys.__excepthook__(exc_type, exc, tb)
             return
         log.critical("Uncaught exception", exc_info=(exc_type, exc, tb))
+        if threading.current_thread() is threading.main_thread():
+            try:
+                from ui.crash_dialog import show_crash
+
+                show_crash(exc_type, exc, tb)
+            except Exception:  # noqa: BLE001 - the crash reporter must never crash
+                pass
 
     def _thread_hook(args: threading.ExceptHookArgs) -> None:
         if args.exc_type is SystemExit or args.exc_value is None:

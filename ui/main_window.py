@@ -465,6 +465,8 @@ class MainWindow(QMainWindow):
           "Reopen a saved session (.aeroflow): geometry, conditions, settings, camera and polar")
         a(m_file, "Save project", self.save_project, "Ctrl+Alt+S", "Save the whole session as one .aeroflow file")
         a(m_file, "Save project as…", lambda: self.save_project(ask=True))
+        a(m_file, "New from template…", self.open_templates, "",
+          "Start from a ready-made design: light aircraft, sailplane, model rocket, drone, wind turbine")
         m_file.addSeparator()
         a(m_file, "Import geometry…", self.import_dialog, "Ctrl+O", "Load an STL / OBJ / PLY / OFF / VTK mesh")
         self.m_recent = m_file.addMenu("Open recent")
@@ -592,6 +594,8 @@ class MainWindow(QMainWindow):
           "overlaid with their differences")
         a(m_sim, "Play transient result…", self.play_transient, "",
           "Step through the frames of a transient OpenFOAM run, with CL / CD against time")
+        a(m_sim, "Compare two project files…", self.compare_projects, "",
+          "Overlay the polars of two saved .aeroflow projects with their differences and key figures")
         a(m_sim, "Grid convergence check…", self.grid_check, "",
           "Solve on the Coarse, Medium and Fine grids: Richardson extrapolation and the grid convergence index")
         m_sim.addSeparator()
@@ -599,6 +603,8 @@ class MainWindow(QMainWindow):
         a(m_sim, "Use OpenFOAM", lambda: self._set_engine(SolverEngine.OPENFOAM))
         a(m_sim, "OpenFOAM setup guide…", self._show_setup_dialog)
         a(m_sim, "Re-detect OpenFOAM", self.detect_openfoam)
+        a(m_sim, "Run on another computer (SSH)…", self.open_remote, "",
+          "Send an OpenFOAM case to a workstation or server, run it there and fetch the results")
         m_sim.addSeparator()
         m_dev = m_sim.addMenu("Compute device (Live / Supersonic Labs)")
         group = QActionGroup(self)
@@ -631,6 +637,10 @@ class MainWindow(QMainWindow):
           "Longitudinal stability from the last polar")
         a(m_tools, "Propeller analysis (BEM)…", self.open_propeller_tool, "", "Blade-element momentum theory")
         m_tools.addSeparator()
+        a(m_tools, "Airfoil database (UIUC)…", self.open_airfoil_db, "",
+          "1,600 measured airfoil shapes: search by name, thickness and camber, analyse or save them")
+        a(m_tools, "Performance (where the time goes)…", self.open_profiler, "",
+          "Time per solver step and the CPU / GPU load, live")
         a(m_tools, "Scripting console (Python)…", self.open_console, "Ctrl+Shift+J",
           "Automate the program in Python: af.solve(), af.polar(), the physics modules and NumPy")
         a(m_tools, "Shape optimisation (airfoil, wing)…", self.open_shape_opt, "",
@@ -648,12 +658,31 @@ class MainWindow(QMainWindow):
           "corridor and the heat-shield thickness")
         a(m_tools, "Unsteady aerodynamics (dynamic stall, gusts, flutter)…", self.open_unsteady, "",
           "Pitching and plunging airfoils with dynamic stall, gust response and the flutter speed of a wing section")
+        from ui.extra_tools import EXTRA_TOOLS
+
+        m_more = m_tools.addMenu("More analyses")
+        for key, (label, _cls, tip) in EXTRA_TOOLS.items():
+            a(m_more, label, lambda _c=False, k=key: self.open_extra(k), "", tip)
+
+        m_plug = mb.addMenu("&Plugins")
+        a(m_plug, "Open plugins folder", lambda: self._open_folder(__import__("core.plugins", fromlist=["x"]).plugin_dir()),
+          "", "Put plugin .py files here; they load at the next start (an example is inside)")
+        a(m_plug, "Loaded plugins…", self.show_plugins, "", "Which plugins loaded, their commands and any errors")
+        m_plug.addSeparator()
+        self._plugin_menu = m_plug
 
         m_help = mb.addMenu("&Help")
         a(m_help, "Help and shortcuts", self.show_help, "F1")
         a(m_help, "Guide (what everything means)…", lambda: __import__("ui.guide", fromlist=["show_guide"]).show_guide(self),
           "Shift+F1", "Explanations of each lab and of the physics on screen")
         a(m_help, "Take the tour", self.start_tour, "", "A two-minute guided tour of the window")
+        from ui.tutorials import TUTORIALS
+
+        m_tut = m_help.addMenu("Tutorials")
+        for key, (label, _fn) in TUTORIALS.items():
+            a(m_tut, label, lambda _c=False, k=key: self.start_tutorial(k), "", "A hands-on exercise, step by step")
+        a(m_help, "Validation report…", self.validation_report, "",
+          "Run the benchmark cases against measured data and exact solutions, and open the report")
         a(m_help, "Open log folder", lambda: self._open_folder(get_paths().logs))
         m_help.addSeparator()
         a(m_help, "Check for updates…", lambda: self.check_for_updates(manual=True), "",
@@ -666,6 +695,17 @@ class MainWindow(QMainWindow):
           "Open a pre-filled GitHub issue in your browser")
         m_help.addSeparator()
         a(m_help, f"About {APP_NAME}", lambda: self.show_help(tab="About"))
+        from core import plugins, profiler
+
+        profiler.instrument()
+        try:
+            self._plugins = plugins.load_all(self, m_plug)
+        except Exception as exc:  # noqa: BLE001 - plugins never block the start
+            log.warning("Plugins not loaded: %s", exc)
+            self._plugins = []
+        from ui.i18n import translate_menus
+
+        translate_menus(mb)
 
     def _connect(self) -> None:
         self._preview_timer = QTimer(self)
@@ -2321,6 +2361,148 @@ class MainWindow(QMainWindow):
         from ui.unsteady_dialog import UnsteadyDialog
 
         self._show_tool("unsteady", UnsteadyDialog)
+
+    def open_extra(self, key: str) -> Any:
+        """One of the tools in Tools ▸ More analyses (see ui.extra_tools.EXTRA_TOOLS)."""
+        from ui.extra_tools import open_extra
+
+        return open_extra(self, key)
+
+    def open_airfoil_db(self) -> Any:
+        from ui.airfoil_db_dialog import AirfoilDatabaseDialog
+
+        return self._show_tool("airfoildb", AirfoilDatabaseDialog)
+
+    def open_profiler(self) -> Any:
+        from ui.profiler_dialog import ProfilerDialog
+
+        return self._show_tool("profiler", ProfilerDialog)
+
+    def open_remote(self) -> Any:
+        from ui.remote_dialog import RemoteRunDialog
+
+        return self._show_tool("remote", RemoteRunDialog)
+
+    # -- templates, project comparison, plugins, tutorials, validation (2.4) ------------------------
+    def open_templates(self) -> None:
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QListWidget, QListWidgetItem, QVBoxLayout
+
+        from core.templates import TEMPLATES
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"New from template — {APP_NAME}")
+        dlg.resize(560, 380)
+        lst = QListWidget()
+        for key, t in TEMPLATES.items():
+            item = QListWidgetItem(f"{t.title}\n{t.description}")
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            lst.addItem(item)
+        lst.setWordWrap(True)
+        lst.setCurrentRow(0)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Open | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        lst.itemDoubleClicked.connect(lambda _i: dlg.accept())
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(lst)
+        lay.addWidget(buttons)
+        if dlg.exec() == QDialog.DialogCode.Accepted and lst.currentItem() is not None:
+            self.apply_template(lst.currentItem().data(Qt.ItemDataRole.UserRole))
+
+    def apply_template(self, key: str) -> None:
+        """Load a template's geometry and conditions and open its tools with their inputs."""
+        from core.templates import TEMPLATES, geometry_model
+
+        t = TEMPLATES[key]
+        if self.mode != AppMode.CFD:
+            self._set_mode(AppMode.CFD)
+        self.geometry_mgr.set_model(geometry_model(t))
+        self._model_changed(reset_camera=True)
+        c = self.cfd_panel.conditions()
+        cond = t.conditions
+        self.cfd_panel.set_conditions(replace(c, alpha_deg=float(cond.get("alpha", c.alpha_deg)),
+                                              velocity_ms=float(cond.get("speed", c.velocity_ms)),
+                                              altitude_m=float(cond.get("altitude", c.altitude_m))), commit=True)
+        for tool_key, state in t.tools.items():
+            self._tool_states[tool_key] = state
+            dlg = self._tools.get(tool_key)
+            if dlg is not None:
+                self._apply_tool_state(dlg, state)
+            self.open_extra(tool_key)
+        self.notify(f"Template: {t.title}.", "success")
+
+    def compare_projects(self) -> None:
+        import tempfile
+
+        from core.project import load_project
+
+        paths = []
+        for which in ("first", "second"):
+            path, _ = QFileDialog.getOpenFileName(self, f"Compare projects: the {which}", str(get_paths().root),
+                                                  "AeroFlow project (*.aeroflow)")
+            if not path:
+                return
+            paths.append(path)
+        polars = []
+        for path in paths:
+            try:
+                _model, state = load_project(path, Path(tempfile.mkdtemp(prefix="aeroflow_cmp_")))
+            except Exception as exc:  # noqa: BLE001
+                self._error("Could not read the project", str(exc))
+                return
+            if state.polar is None:
+                self._status(f"{Path(path).name} has no polar: open it, run a polar and save it again.")
+                return
+            polars.append(state.polar)
+        from ui.compare import CompareWindow
+
+        win = CompareWindow(None, None, None, None, self, polars=(polars[0], polars[1]))
+        win.setWindowTitle(f"{Path(paths[0]).stem}  vs  {Path(paths[1]).stem} — {APP_NAME}")
+        win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        win.show()
+
+    def show_plugins(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        from core.plugins import plugin_dir
+
+        infos = getattr(self, "_plugins", [])
+        if not infos:
+            text = (f"No plugins installed. Put .py files with a register(api) function in\n{plugin_dir()}\n"
+                    "(see example_plugin.py.txt there) and start the program again.")
+        else:
+            text = "\n\n".join((f"✔ {p.name}: " + (", ".join(p.actions) or "no commands")) if p.ok
+                               else f"✖ {p.name}: {p.error.splitlines()[0]}" for p in infos)
+        QMessageBox.information(self, f"Plugins — {APP_NAME}", text)
+
+    def start_tutorial(self, key: str) -> None:
+        if getattr(self, "_tutorial", None) is not None:
+            try:
+                self._tutorial.close_tour(False)
+            except RuntimeError:
+                pass
+        from ui.tutorials import start
+
+        self._tutorial = start(self, key)
+        self._tutorial.finished.connect(lambda _c: setattr(self, "_tutorial", None))
+
+    def validation_report(self) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        from core import validation
+
+        self._status("Running the validation cases…")
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            cases = validation.run_all(lambda name: (self._status(f"Validation: {name}…"), QApplication.processEvents()))
+            path = validation.write_report(get_paths().exports / "validation_report.html", cases)
+        finally:
+            QApplication.restoreOverrideCursor()
+        passed = sum(c.passed for c in cases)
+        self.notify(f"Validation: {passed} of {len(cases)} checks pass. Report: {path.name}",
+                    "success" if passed == len(cases) else "warning")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     # -- tool windows: one per kind, inputs remembered and saved in projects ------------------------
     def _show_tool(self, key: str, cls: Any, *args: Any) -> Any:

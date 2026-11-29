@@ -68,6 +68,8 @@ class PreferencesDialog(QDialog):
         self.resize(760, 520)
         st = QSettings(ORG_NAME, APP_NAME)
         theme, scale = appearance()
+        if str(st.value("ui/theme", "dark") or "dark").lower() == "system":
+            theme = "system"
         self._initial = (theme, accent_name(), scale)
         self.nav = QListWidget()
         self.nav.setObjectName("NavList")
@@ -138,10 +140,12 @@ class PreferencesDialog(QDialog):
         row = QHBoxLayout()
         self.theme_group = QButtonGroup(self)
         accent_now = ACCENTS[ACCENT][1 if IS_LIGHT else 0]
-        for k, (key, label) in enumerate((("dark", "Dark"), ("light", "Light"))):
+        from config.theme import system_theme
+
+        for k, (key, label) in enumerate((("dark", "Dark"), ("light", "Light"), ("system", "Follow the system"))):
             b = QPushButton(label)
             b.setCheckable(True)
-            b.setIcon(_theme_preview(key == "light", accent_now))
+            b.setIcon(_theme_preview((system_theme() if key == "system" else key) == "light", accent_now))
             b.setIconSize(QSize(132, 82))
             b.setStyleSheet("QPushButton { padding: 10px; } ")
             b.setProperty("theme", key)
@@ -178,6 +182,21 @@ class PreferencesDialog(QDialog):
         hint = QLabel("Multiplies the Windows display scaling: text, controls and icons.")
         hint.setProperty("role", "dim")
         lay.addWidget(hint)
+        lay.addSpacing(6)
+        from ui.i18n import LANGUAGES, current_language
+
+        lay.addWidget(make_section_label("Language"))
+        self.language = QComboBox()
+        for code, label in LANGUAGES.items():
+            self.language.addItem(label, code)
+        self._initial_lang = current_language()
+        self.language.setCurrentIndex(list(LANGUAGES).index(self._initial_lang))
+        self.language.setMaximumWidth(220)
+        self.language.currentIndexChanged.connect(lambda _i: self._update_note())
+        lay.addWidget(self.language)
+        lhint = QLabel("Menus and their commands; tool windows stay in English.")
+        lhint.setProperty("role", "dim")
+        lay.addWidget(lhint)
         lay.addStretch(1)
         for grp in (self.theme_group, self.accent_group):
             grp.idClicked.connect(lambda _i: self._update_note())
@@ -279,7 +298,8 @@ class PreferencesDialog(QDialog):
 
     def _update_note(self) -> None:
         changed = self._choice() != self._initial or (
-            hasattr(self, "_initial_access") and self._access_choice() != self._initial_access)
+            hasattr(self, "_initial_access") and self._access_choice() != self._initial_access) or (
+            hasattr(self, "language") and self.language.currentData() != self._initial_lang)
         self.note.setText("Appearance and accessibility changes take effect after a restart." if changed else "")
         self.btn_restart.setEnabled(changed)
 
@@ -289,6 +309,7 @@ class PreferencesDialog(QDialog):
         theme, accent, scale = self._choice()
         st = QSettings(ORG_NAME, APP_NAME)
         st.setValue("ui/theme", theme)
+        st.setValue("ui/language", self.language.currentData())
         st.setValue("ui/accent", accent)
         st.setValue("ui/scale", scale)
         st.setValue("ui/show_home", self.t_home.isChecked())

@@ -174,9 +174,67 @@ def _set_windows_app_id() -> None:
         pass
 
 
+BATCH_HELP = """Usage: main.py --batch SCRIPT.py [ARGS...]
+
+Runs a Python script with the scripting console's namespace (af, np, math and the physics modules) without
+showing a window, for overnight sweeps and automation. Inside the script, `args` holds ARGS. The exit code is 0
+when the script finishes and 1 when it raises. Example:
+
+    python main.py --batch sweep.py 0 2 4 6
+"""
+
+
+def run_batch(argv: list[str]) -> int:
+    """``--batch SCRIPT [ARGS…]``: run a script against an invisible main window and exit."""
+    if not argv or argv[0] in ("-h", "--help"):
+        print(BATCH_HELP)
+        return 0 if argv else 2
+    script = Path(argv[0])
+    if not script.is_file():
+        print(f"Script not found: {script}", file=sys.stderr)
+        return 2
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    os.environ.setdefault("AEROFLOW_NO_UPDATE_CHECK", "1")
+    from PySide6.QtWidgets import QApplication
+
+    from config.portable import configure_settings
+
+    configure_settings()
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    app.setProperty("aeroflow_batch", True)
+    from utils.logger import setup_logging
+
+    setup_logging()
+    from core.scripting import namespace
+    from ui.main_window import MainWindow
+
+    window = MainWindow()
+    ns = namespace(window)
+    ns["args"] = list(argv[1:])
+    ns["__file__"] = str(script.resolve())
+    import traceback
+
+    try:
+        exec(compile(script.read_text(encoding="utf-8"), str(script), "exec"), ns)   # noqa: S102 - the user's script
+        return 0
+    except SystemExit as exc:
+        return int(exc.code or 0) if not isinstance(exc.code, str) else 1
+    except BaseException:  # noqa: BLE001 - report every failure of the user's script
+        traceback.print_exc()
+        return 1
+    finally:
+        window.close()
+
+
 def main() -> int:
     """Start the application and return its exit code."""
     _prepare_environment()
+    if len(sys.argv) > 1 and sys.argv[1] == "--batch":
+        missing, _optional = _missing_modules()
+        if missing:
+            print("Missing libraries: " + ", ".join(missing), file=sys.stderr)
+            return 1
+        return run_batch(sys.argv[2:])
     missing, optional = _missing_modules()
     if missing:
         _report_missing(missing)

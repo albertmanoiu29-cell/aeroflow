@@ -3,6 +3,46 @@
 All notable changes to AeroFlow Studio. Versions follow [semantic versioning](https://semver.org/);
 download releases from the [Releases page](https://github.com/albertmanoiu29-cell/aeroflow/releases).
 
+## [2.4.0] - 2026-11-29
+
+Twelve new analyses, structures and flying qualities, design-data tools, and a much broader workflow.
+
+### Simulation
+- **Wind turbines:** Betz-optimum blades, blade-element momentum with tip/hub losses and Buhl's high-thrust correction, CP against tip-speed ratio, the power curve and the annual energy from a Weibull wind distribution.
+- **Rotorcraft:** helicopter and multicopter hover by BEMT (collective, figure of merit), forward-flight power and autorotation sink rates.
+- **Transonic airfoils:** a transonic small-disturbance solver with Murman-Cole type-dependent differencing, which captures shock waves; surface pressures, shock position, wave drag, a drag-rise sweep and Korn's drag-divergence Mach number.
+- **Noise:** propeller and rotor tones (Gutin) and broadband noise, with directivity and A-weighted levels.
+- **Icing:** droplet collection, rime or glaze growth with runback horns, the iced shape, and the maximum-lift and drag penalty.
+- **Aerodynamic heating:** recovery and radiation-equilibrium skin temperatures, heat flux and nose heating in steady high-speed flight.
+- **Drones / eVTOL:** hover power and time, range, the battery mass for the longest flight and the motor Kv.
+- **Sailplanes:** speed polar, MacCready speed-to-fly, cross-country speed and the best thermalling bank angle.
+
+### Structures and stability
+- **Wing loads and static aeroelasticity:** shear, bending moment, deflection and elastic twist under load, the divergence speed and a wing-box mass estimate.
+- **Stability derivatives and flying qualities:** a derivative table from the geometry, the short-period, phugoid, roll, spiral and Dutch-roll modes, their MIL-F-8785C levels and the response to a sideslip.
+
+### Design and data
+- **Parametric aircraft builder:** fuselage, wing, tails and nacelles from sliders, into the wind tunnel or out as STL.
+- **Export** to AVL and XFLR5 (vortex lattice), Selig `.dat` airfoils and an SU2 O-grid with a ready configuration.
+- **UIUC airfoil database:** 1,600 measured sections, searchable by name, thickness and camber; open one in the airfoil analysis.
+- **Fit a measured polar:** lift slope, zero-lift angle, CLmax, drag polar, span efficiency and aerodynamic centre with uncertainties.
+
+### Workflow
+- **Templates** (File ▸ New from template): light aircraft, sailplane, model rocket, drone and wind turbine.
+- **Tutorials** (Help ▸ Tutorials): hands-on exercises for the wind tunnel, airfoils, the Supersonic and Nozzle labs, transonic flow and wind turbines.
+- **Batch runs:** `main.py --batch script.py [args]` runs a script without a window.
+- **Run on another computer:** send an OpenFOAM case over SSH, run it there and bring the results back.
+- **Compare two project files**, side by side with their polars.
+- **Plugins:** Python files in the data folder's `plugins` directory add menu commands and tool windows.
+- **Performance view:** time per solver step and the CPU and GPU load, live.
+- **Validation report:** 23 benchmark cases against measured data and exact solutions, written as a report.
+- **Crash reporter:** an unexpected error shows a dialog that saves one zip (error, system details, logs) for support.
+- **Languages:** menus in Romanian, German, Spanish and French (Preferences ▸ Appearance); a theme that follows Windows' light or dark mode.
+
+### Distribution
+- **Linux AppImage and macOS disk image** alongside the Windows installer.
+- **Installer smoke test:** every release's installer is installed silently into a folder with spaces and the program is run before the release is published, so a broken setup like 2.3.0's cannot ship again.
+
 ## [2.3.1] - 2026-11-29
 
 ### Fixed

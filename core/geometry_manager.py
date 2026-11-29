@@ -1291,6 +1291,63 @@ def _build_glider() -> GeometryModel:
     return center_model(GeometryModel(v, f, "Glider / sailplane", None, ("Generated glider",)))
 
 
+def build_parametric_aircraft(fuselage_length: float = 8.0, fuselage_diameter: float = 1.1, wing_code: str = "2412",
+                              span: float = 10.0, root_chord: float = 1.6, taper: float = 0.6, sweep_deg: float = 0.0,
+                              dihedral_deg: float = 4.0, wing_x: float = 0.3, wing_z: float = 0.0,
+                              htail_span: float = 3.4, htail_chord: float = 0.9, vtail_height: float = 1.5,
+                              vtail_chord: float = 1.1, t_tail: bool = False, nacelles: int = 0,
+                              nacelle_diameter: float = 0.5, nacelle_length: float = 1.6) -> GeometryModel:
+    """A conventional aircraft from a few dimensions: fuselage (body of revolution), tapered wing, horizontal and
+    vertical tails and 0, 2 or 4 under-wing nacelles. X is the flow direction, Y the span, Z up; ``wing_x`` is the
+    wing's root leading edge as a fraction of the fuselage length, ``wing_z`` its height as a fraction of the
+    fuselage radius (−1 low wing … +1 high wing)."""
+    length = clamp_dimension(fuselage_length, 0.2, 500.0, 8.0)
+    radius = 0.5 * clamp_dimension(fuselage_diameter, 0.02, 50.0, 1.1)
+    fx, fr = _fuselage_profile(length, radius, 48, nose_frac=0.16, tail_start=0.42, tail_power=1.2)
+    fr = np.where(fr > 0, np.maximum(fr, 0.06 * radius), 0.0)
+    parts: list[Part] = [_revolve(fx, fr, 32)]
+    naca = parse_naca4(wing_code)
+    half = 0.5 * clamp_dimension(span, 0.1, 1000.0, 10.0)
+    s = _symmetric_stations(half, 16)
+    a = np.abs(s) / half
+    taper = float(np.clip(taper, 0.1, 1.0))
+    chord = root_chord * (1.0 - (1.0 - taper) * a)
+    x0 = float(np.clip(wing_x, 0.05, 0.8)) * length
+    x_le = x0 + np.abs(s) * math.tan(math.radians(float(np.clip(sweep_deg, -45.0, 65.0))))
+    z0 = float(np.clip(wing_z, -1.0, 1.0)) * 0.8 * radius
+    z_le = z0 + np.abs(s) * math.tan(math.radians(float(np.clip(dihedral_deg, -15.0, 20.0))))
+    parts.append(_wing_surface(naca4_loop(naca, 34), s, chord, x_le, z_le))
+    tail_sec = naca4_loop(parse_naca4("0010"), 24)
+    x_tail = length - 1.1 * max(htail_chord, vtail_chord)
+    hv = max(vtail_height, 0.05)
+    sf = hv * np.sin(0.5 * math.pi * np.arange(0, 9) / 8.0)
+    af = sf / hv
+    fin_v, fin_f = _wing_surface(tail_sec, sf, vtail_chord * (1.0 - 0.4 * af), x_tail + 0.35 * vtail_chord * af,
+                                 np.zeros_like(sf))
+    parts.append((_rot_x90(fin_v) + np.array([0.0, 0.0, 0.5 * radius]), fin_f))
+    hs = max(0.5 * htail_span, 0.05)
+    ss = _symmetric_stations(hs, 8)
+    ah = np.abs(ss) / hs
+    z_h = 0.5 * radius + hv if t_tail else 0.2 * radius
+    x_h = x_tail + (0.4 * vtail_chord if t_tail else 0.1 * htail_chord)
+    parts.append(_wing_surface(tail_sec, ss, htail_chord * (1.0 - 0.35 * ah), x_h + 0.15 * htail_chord * ah,
+                               np.full_like(ss, z_h)))
+    nacelles = int(nacelles) if int(nacelles) in (0, 2, 4) else 0
+    for k in range(nacelles):
+        side = 1.0 if k % 2 == 0 else -1.0
+        y = side * half * (0.35 if k < 2 else 0.65)
+        nx_le = x0 + abs(y) * math.tan(math.radians(sweep_deg)) - 0.45 * nacelle_length
+        t = np.linspace(0.0, 1.0, 20)
+        nxs = nx_le + nacelle_length * t
+        nr = 0.5 * nacelle_diameter * np.sqrt(np.clip(np.sin(math.pi * np.minimum(t * 1.6, 1.0) / 2.0), 0, 1)) * (1 - t ** 6)
+        nr[0] = nr[-1] = 0.0
+        nv, nf = _revolve(nxs, nr, 20)
+        nz = z0 + abs(y) * math.tan(math.radians(dihedral_deg)) - 0.6 * nacelle_diameter
+        parts.append((nv + np.array([0.0, y, nz]), nf))
+    v, f = _merge_parts(parts)
+    return center_model(GeometryModel(v, f, "Parametric aircraft", None, ("Generated parametric aircraft",)))
+
+
 def _build_sphere(radius: float = 0.5, tail_ratio: float = 0.0) -> GeometryModel:
     """Sphere (``tail_ratio == 0``) or teardrop with a tapered tail of length ``tail_ratio`` x diameter."""
     tail_ratio = float(np.clip(tail_ratio, 0.0, 6.0))

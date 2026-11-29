@@ -25,6 +25,14 @@ Colour conventions are the same in every view:
 - **Speed:** the colour scale is centred on the freestream speed, so undisturbed air is the middle colour. Accelerated air is warm and slowed air (stagnation, wake) is cool.
 - **Pressure (Cp):** a diverging blue–white–red scale that is symmetric about Cp = 0. Blue is suction and red is high pressure.
 
+## What's new in 2.4
+
+- **New analyses** (Tools ▸ More analyses): wind turbines (power curve, annual energy), rotorcraft (hover, forward flight, autorotation), a **transonic airfoil solver** that captures shock waves, propeller and rotor noise in dB(A), airfoil icing, aerodynamic skin heating, drone / eVTOL sizing and sailplane performance (MacCready, thermalling).
+- **Structures and stability:** wing loads, deflection, elastic twist, divergence speed and wing-box mass; a stability-derivative table with the longitudinal and lateral modes and their MIL-F-8785C flying-quality levels.
+- **Design and data:** a parametric aircraft builder, export to **AVL / XFLR5** and an **SU2** airfoil mesh, the **UIUC airfoil database** (1,600 sections, searchable), and curve fits of measured polars.
+- **Workflow:** project templates (File ▸ New from template), hands-on tutorials (Help ▸ Tutorials), **batch runs** without a window (`main.py --batch script.py`), OpenFOAM runs on another computer over SSH, comparing two project files, **plugins**, a performance view, a **validation report** against measured data, a crash reporter, menus in Romanian, German, Spanish and French, and a theme that follows Windows.
+- **Linux and macOS packages:** an AppImage and a disk image join the Windows installer; every release's installer is now installed and run in CI before it is published.
+
 ## What's new in 2.3
 
 - **New analysis:** ground effect and tunnel corrections, unsteady aerodynamics and flutter, control surfaces, propeller slipstream, atmospheric entry, engine cycles and hybrid motors.
@@ -262,6 +270,16 @@ py -3.12 -m venv .venv          # or any installed 3.10–3.14: see `py --list`
 ```
 
 ### macOS / Linux
+
+From 2.4 the [Releases page](https://github.com/albertmanoiu29-cell/aeroflow/releases/latest) has ready packages
+that need Python 3.10–3.14 on the computer (python.org on macOS, `python3` and `python3-venv` on Linux) and build
+their libraries on the first start (about 5 minutes, internet needed once):
+
+- **Linux:** `AeroFlowStudio-<version>-x86_64.AppImage`: `chmod +x` it and run it.
+- **macOS:** `AeroFlowStudio-<version>-macOS.dmg`: drag the app to Applications. It is not notarised, so the
+  first time right-click it and choose **Open**.
+
+Or run from the source code:
 
 ```bash
 cd aeroflow_studio

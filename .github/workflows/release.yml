@@ -40,6 +40,24 @@ jobs:
           ./packaging/build_release.ps1
           Copy-Item "dist/AeroFlow Studio.exe" "dist/AeroFlow.Studio.exe"
 
+      - name: Smoke-test the installer (silent install into a folder with spaces, then run the app)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist/AeroFlowStudio-Setup-*.exe | Select-Object -First 1
+          $dir = Join-Path $env:RUNNER_TEMP "AeroFlow Studio Smoke Test"
+          $log = Join-Path $env:RUNNER_TEMP "setup-log.txt"
+          $p = Start-Process -FilePath $setup.FullName -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$dir`"", "/LOG=`"$log`"")
+          # the installer starts the app after a silent install (as for one-click updates): stop it
+          Get-Process -Name "AeroFlow Studio", pythonw, python -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          if (Test-Path "$dir\setup.log") { Get-Content "$dir\setup.log" -Tail 40 }
+          if ($p.ExitCode -ne 0) { Get-Content $log -Tail 60; throw "Installer exit code $($p.ExitCode) (10 = library setup failed)" }
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $env:AEROFLOW_NO_UPDATE_CHECK = "1"
+          & "$dir\.venv\Scripts\python.exe" "$dir\main.py" --batch packaging/smoke_test.py
+          if ($LASTEXITCODE -ne 0) { throw "The installed program failed its smoke test" }
+          Start-Process -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait
+
       - name: Build the portable version
         shell: pwsh
         run: ./packaging/build_portable.ps1 -PythonVersion 3.12.10 -HostPython python
@@ -66,3 +84,40 @@ jobs:
             dist/AeroFlowStudio-Setup-*.exe
             dist/AeroFlowStudio-Portable-*.zip
             dist/AeroFlow.Studio.exe
+
+  linux-appimage:
+    needs: windows-installer
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the AppImage
+        run: |
+          python -m pip install Pillow
+          sudo apt-get update && sudo apt-get install -y libfuse2
+          bash packaging/build_appimage.sh
+      - name: Attach to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/AeroFlowStudio-*-x86_64.AppImage
+
+  macos-dmg:
+    needs: windows-installer
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the disk image
+        run: |
+          python -m pip install Pillow
+          bash packaging/build_macos.sh
+      - name: Attach to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/AeroFlowStudio-*-macOS.dmg

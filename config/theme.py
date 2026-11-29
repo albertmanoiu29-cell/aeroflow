@@ -96,11 +96,42 @@ def _settings_value(key: str, default):
         return default
 
 
+def system_theme() -> str:
+    """The operating system's light / dark preference ("dark" when it cannot be read)."""
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QGuiApplication
+
+        if QGuiApplication.instance() is not None:
+            scheme = QGuiApplication.styleHints().colorScheme()
+            if scheme == Qt.ColorScheme.Light:
+                return "light"
+            if scheme == Qt.ColorScheme.Dark:
+                return "dark"
+    except Exception:  # noqa: BLE001 - older Qt or no application yet
+        pass
+    import sys
+
+    if sys.platform == "win32":
+        try:
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+                return "light" if int(winreg.QueryValueEx(k, "AppsUseLightTheme")[0]) else "dark"
+        except OSError:
+            pass
+    return "dark"
+
+
 def appearance() -> tuple[str, float]:
-    """The saved theme ("dark" / "light") and interface scale (1.0 = 100 %); read before the UI is built."""
+    """The theme to use ("dark" / "light"; a saved "system" follows the operating system) and the interface
+    scale (1.0 = 100 %); read before the UI is built."""
     try:
         theme = str(_settings_value("ui/theme", "dark") or "dark").lower()
         scale = float(_settings_value("ui/scale", 1.0) or 1.0)
+        if theme == "system":
+            theme = system_theme()
         return ("light" if theme == "light" else "dark"), min(max(scale, 0.75), 2.0)
     except Exception:  # noqa: BLE001
         return "dark", 1.0

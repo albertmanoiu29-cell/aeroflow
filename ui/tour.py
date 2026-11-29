@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QKeyEvent, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QKeyEvent, QPainter, QPainterPath, QPen, QRegion
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from config.theme import PALETTE
@@ -25,9 +25,11 @@ class Step:
 class TourOverlay(QWidget):
     finished = Signal(bool)                 # True when the tour was completed, False when skipped
 
-    def __init__(self, host: QWidget, steps: list[Step]) -> None:
+    def __init__(self, host: QWidget, steps: list[Step], interactive: bool = False) -> None:
         super().__init__(host)
         self.host, self.steps, self.i = host, steps, 0
+        # interactive (tutorials): only the card takes input, so the user works in the window between steps
+        self.interactive = interactive
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.hole = QRect()
@@ -46,7 +48,7 @@ class TourOverlay(QWidget):
         self.body = QLabel()
         self.body.setWordWrap(True)
         self.body.setTextFormat(Qt.TextFormat.RichText)
-        self.b_skip = QPushButton("Skip tour")
+        self.b_skip = QPushButton("Stop tutorial" if interactive else "Skip tour")
         self.b_back = QPushButton("Back")
         self.b_next = QPushButton("Next")
         self.b_next.setProperty("role", "primary")
@@ -107,6 +109,8 @@ class TourOverlay(QWidget):
         x = max(12, min(x, W - cw - 12))
         y = max(12, min(y, H - ch - 12))
         self.card.move(x, y)
+        if self.interactive:
+            self.setMask(QRegion(self.card.geometry()))
         self.update()
 
     # -- steps -----------------------------------------------------------------------------------------
@@ -162,6 +166,8 @@ class TourOverlay(QWidget):
         ev.accept()
 
     def paintEvent(self, _ev) -> None:  # noqa: N802
+        if self.interactive:
+            return
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         path = QPainterPath()
