@@ -3,7 +3,7 @@
 All notable changes to AeroFlow Studio. Versions follow [semantic versioning](https://semver.org/);
 download releases from the [Releases page](https://github.com/albertmanoiu29-cell/aeroflow/releases).
 
-## [Unreleased]
+## [2.3.0] - 2026-11-29
 
 New analysis tools, design optimisation, scripting, sharing, units everywhere, accessibility and a portable version.
 

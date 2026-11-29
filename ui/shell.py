@@ -179,10 +179,10 @@ class HomePage(QWidget):
         HomeEntry("flight", "Flight dynamics", "Trim, short period and phugoid", "plane"),
     )
     WHATS_NEW = (
-        ("Batch runs", "Design of experiments: vary several conditions together and find the optimum."),
-        ("Compare and report", "Polars side by side with differences; one PDF report with your logo."),
-        ("Undo everywhere", "Ctrl+Z in every tool window; labs inside the main window; saved layouts."),
-        ("One-click updates", "Update now installs the new version and restarts by itself."),
+        ("New analysis", "Flutter and dynamic stall, control surfaces, slipstream, entry heating, engine cycles."),
+        ("Optimisation", "Shape and inverse airfoil design, weight and balance, ascent and landing burns."),
+        ("Workflow", "Python console, measured data overlays, network sharing, units everywhere, notes."),
+        ("Portable and accessible", "A portable zip for USB sticks; colour-blind colours and larger text."),
     )
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
