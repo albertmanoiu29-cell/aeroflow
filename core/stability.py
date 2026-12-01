@@ -2,7 +2,7 @@
 flying-qualities levels.
 
 Derivatives are first-pass (DATCOM-style) estimates: Helmbold lift slopes with sweep, tail volume terms for
-Cm_q / Cn_r / Cn_β, dihedral and fin contributions to Cl_β, strip-theory Cl_p, and the CL-proportional cross
+Cm_q / Cn_r / Cn_β, dihedral and fin contributions to Cl_β, lifting-line Cl_p, and the CL-proportional cross
 terms Cl_r = CL/4, Cn_p = −CL/8. The small-perturbation equations in stability axes (Nelson, *Flight Stability
 and Automatic Control*, ch. 4-5) give 4 × 4 longitudinal [u w q θ] and lateral [β p r φ] systems whose
 eigenvalues are the short-period and phugoid, and the roll, spiral and Dutch-roll modes. Levels follow
@@ -75,7 +75,8 @@ def derivatives(ac: Aircraft, speed: float, rho: float = 1.225) -> dict[str, flo
         "Cl_beta": (-cla * math.radians(ac.dihedral_deg) / 6.0 * (1 + 2 * lam) / (1 + lam)
                     - cl0 * math.tan(math.radians(ac.sweep_deg)) / 4.0
                     - eta * ac.vtail_area * ac.vtail_height / (s * b) * a_v),
-        "Cl_p": -cla / 12.0 * (1 + 3 * lam) / (1 + lam),
+        # lifting-line roll damping (Prandtl, elliptic loading); strip theory overestimates it by ~50 %
+        "Cl_p": -math.pi * ar / (4.0 * (ar + 4.0)),
         "Cn_p": -cl0 / 8.0,
         "Cl_r": cl0 / 4.0 + eta * ac.vtail_area * ac.vtail_height * ac.vtail_arm / (s * b * b) * 2 * a_v,
         "Cn_r": -2.0 * eta * vv * a_v * ac.vtail_arm / b - ac.cd0 / 4.0,

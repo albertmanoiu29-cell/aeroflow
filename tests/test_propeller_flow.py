@@ -31,7 +31,7 @@ def test_slipstream_carries_the_thrust(speed: float) -> None:
     res = bem.solve(p, 2400, speed)
     ss = pf.slipstream(res, p.diameter)
     # momentum: T = ∫ ρ (V + vi) (2 vi) 2π r dr
-    t_m = float(np.trapz(4.0 * math.pi * ss.r * res.rho * (speed + ss.v_induced) * ss.v_induced, ss.r))
+    t_m = float(np.trapezoid(4.0 * math.pi * ss.r * res.rho * (speed + ss.v_induced) * ss.v_induced, ss.r))
     assert t_m == pytest.approx(res.thrust, rel=0.02)
     # the far wake is twice the induced speed and the tube contracts (more so when static)
     r0 = np.array([0.4])

@@ -2416,13 +2416,15 @@ class MainWindow(QMainWindow):
         t = TEMPLATES[key]
         if self.mode != AppMode.CFD:
             self._set_mode(AppMode.CFD)
-        self.geometry_mgr.set_model(geometry_model(t))
-        self._model_changed(reset_camera=True)
-        c = self.cfd_panel.conditions()
-        cond = t.conditions
-        self.cfd_panel.set_conditions(replace(c, alpha_deg=float(cond.get("alpha", c.alpha_deg)),
-                                              velocity_ms=float(cond.get("speed", c.velocity_ms)),
-                                              altitude_m=float(cond.get("altitude", c.altitude_m))), commit=True)
+        model = geometry_model(t)
+        if model is not None:                        # tools-only templates leave the wind tunnel alone
+            self.geometry_mgr.set_model(model)
+            self._model_changed(reset_camera=True)
+            c = self.cfd_panel.conditions()
+            cond = t.conditions
+            self.cfd_panel.set_conditions(replace(c, alpha_deg=float(cond.get("alpha", c.alpha_deg)),
+                                                  velocity_ms=float(cond.get("speed", c.velocity_ms)),
+                                                  altitude_m=float(cond.get("altitude", c.altitude_m))), commit=True)
         for tool_key, state in t.tools.items():
             self._tool_states[tool_key] = state
             dlg = self._tools.get(tool_key)
@@ -2884,7 +2886,10 @@ class MainWindow(QMainWindow):
                 title = dlg.windowTitle().split(" — ")[0]
             except RuntimeError:
                 continue
-            src.append(rbu.Source(key, title, lambda d=dlg, t=title: rbu.capture_section(t, d)))
+            if hasattr(dlg, "report_section"):          # the tool writes its own table and charts
+                src.append(rbu.Source(key, title, dlg.report_section))
+            else:
+                src.append(rbu.Source(key, title, lambda d=dlg, t=title: rbu.capture_section(t, d)))
         return src
 
     def _capture_lab(self, key: str, title: str, win: Any):

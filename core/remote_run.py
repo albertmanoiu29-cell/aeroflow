@@ -14,6 +14,8 @@ import shlex
 import subprocess
 import tarfile
 import tempfile
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
@@ -61,22 +63,35 @@ class RemoteError(RuntimeError):
     pass
 
 
-def _run(cmd: list[str], log: Callable[[str], None], timeout: Optional[float] = None) -> str:
+def _run(cmd: list[str], log: Callable[[str], None], timeout: Optional[float] = None,
+         cancel: Optional[threading.Event] = None) -> str:
     log("$ " + " ".join(shlex.quote(c) for c in cmd))
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,      # noqa: S603 - fixed argv
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,   # noqa: S603 - fixed argv
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except FileNotFoundError as exc:
         raise RemoteError("OpenSSH (ssh / scp) was not found. On Windows: Settings ▸ Apps ▸ Optional features ▸ "
                           "OpenSSH Client.") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise RemoteError(f"Timed out: {cmd[0]}") from exc
-    out = (p.stdout or "") + (p.stderr or "")
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while True:
+        try:
+            stdout, stderr = p.communicate(timeout=0.5)
+            break
+        except subprocess.TimeoutExpired:
+            if cancel is not None and cancel.is_set():
+                p.kill()
+                p.communicate()
+                raise RemoteError("Cancelled.") from None
+            if deadline is not None and time.monotonic() > deadline:
+                p.kill()
+                p.communicate()
+                raise RemoteError(f"Timed out: {cmd[0]}") from None
+    out = (stdout or "") + (stderr or "")
     if out.strip():
         log(out.strip())
     if p.returncode != 0:
         raise RemoteError(f"{cmd[0]} failed (exit {p.returncode}): {out.strip()[-400:]}")
-    return p.stdout
+    return stdout
 
 
 def test_connection(h: RemoteHost, log: Callable[[str], None] = print) -> str:
@@ -85,8 +100,9 @@ def test_connection(h: RemoteHost, log: Callable[[str], None] = print) -> str:
 
 
 def run_case(case_dir: str | Path, h: RemoteHost, log: Callable[[str], None] = print,
-             timeout: Optional[float] = None) -> Path:
-    """Copy ``case_dir`` to the remote host, run it there and unpack the results over the local case."""
+             timeout: Optional[float] = None, cancel: Optional[threading.Event] = None) -> Path:
+    """Copy ``case_dir`` to the remote host, run it there and unpack the results over the local case. Setting
+    ``cancel`` stops the local ssh / scp; a run already started on the remote computer is ended by its hang-up."""
     case = Path(case_dir)
     if not (case / "system" / "controlDict").is_file():
         raise RemoteError(f"Not an OpenFOAM case (no system/controlDict): {case}")
@@ -98,15 +114,15 @@ def run_case(case_dir: str | Path, h: RemoteHost, log: Callable[[str], None] = p
             tf.add(case, arcname=name)
         rdir = h.remote_dir.rstrip("/") or "."
         q = shlex.quote
-        _run(h.ssh_cmd(f"mkdir -p {q(rdir)}"), log, 60)
-        _run(h.scp_cmd(str(pack), f"{h.target}:{rdir}/{name}.tar.gz"), log, 3600)
+        _run(h.ssh_cmd(f"mkdir -p {q(rdir)}"), log, 60, cancel)
+        _run(h.scp_cmd(str(pack), f"{h.target}:{rdir}/{name}.tar.gz"), log, 3600, cancel)
         env = f"{h.environment} && " if h.environment else ""
         log("Running the case on the remote computer (this can take a long time)…")
         _run(h.ssh_cmd(f"cd {q(rdir)} && rm -rf {q(name)} && tar xzf {q(name)}.tar.gz && "
                        f"chmod +x {q(name)}/Allrun && {env}{q(name)}/Allrun; s=$?; "
-                       f"tar czf {q(name)}-result.tar.gz {q(name)}; exit $s"), log, timeout)
+                       f"tar czf {q(name)}-result.tar.gz {q(name)}; exit $s"), log, timeout, cancel)
         back = Path(tmp) / "result.tar.gz"
-        _run(h.scp_cmd(f"{h.target}:{rdir}/{name}-result.tar.gz", str(back)), log, 3600)
+        _run(h.scp_cmd(f"{h.target}:{rdir}/{name}-result.tar.gz", str(back)), log, 3600, cancel)
         with tarfile.open(back, "r:gz") as tf:
             root = case.parent.resolve()
             for m in tf.getmembers():              # refuse paths that would land outside the case folder

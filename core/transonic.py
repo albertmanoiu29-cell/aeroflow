@@ -11,12 +11,14 @@ hyperbolic points (local Mach > 1) backward ones, with Murman's shock-point oper
 conservation law. Line relaxation (columns, upstream to downstream).
 
 Limits: the small-disturbance assumptions (thin airfoils, small angles, isentropic shocks: strong shocks,
-M_local ≳ 1.3, are overpredicted); no boundary layer, so shocks sit somewhat aft of experiment. The drag is
-the pressure (wave) drag of the inviscid solution.
+M_local ≳ 1.3, are overpredicted); no boundary layer. Shocks sit ahead of full-potential / Euler solutions and the
+wave drag (surface pressure drag with shocks present) is roughly half of Euler values: use the trend and the
+drag-divergence Mach number, not the absolute drag.
 """
 
 from __future__ import annotations
 
+import functools
 import math
 import os
 from dataclasses import dataclass, field
@@ -203,6 +205,20 @@ except Exception:  # noqa: BLE001 - numba missing or broken: the plain-Python sw
     pass
 
 
+@functools.lru_cache(maxsize=64)
+def _subsonic_drag_error(code: str, alpha_deg: float, n_air: int) -> float:
+    """β × the surface-pressure drag at Mach 0.5, where the exact answer is zero (the discretisation's leading-edge
+    suction deficit), to subtract from the pressure drag at higher Mach numbers."""
+    r = solve(code, 0.5, alpha_deg, n_air)
+    eps = 1e-4
+    yu_p, yl_p = naca4(code, np.clip(r.x + eps, 0, 1))
+    yu_m, yl_m = naca4(code, np.clip(r.x - eps, 0, 1))
+    a = math.radians(alpha_deg)
+    su = np.clip((yu_p - yu_m) / (2 * eps), -0.6, 0.6) - a
+    sl = np.clip((yl_p - yl_m) / (2 * eps), -0.6, 0.6) - a
+    return float(np.sum(r.cp_upper * su - r.cp_lower * sl) / n_air) * math.sqrt(0.75)
+
+
 def solve(code: str = "0012", mach: float = 0.8, alpha_deg: float = 0.0, n_air: int = 50,
           max_iter: int = 3000, tol: float = 1e-6, omega: float = 1.7) -> TSDResult:
     if not 0.05 <= mach < 0.98:
@@ -262,6 +278,11 @@ def solve(code: str = "0012", mach: float = 0.8, alpha_deg: float = 0.0, n_air: 
             if jump > 0:
                 cd += jump ** 3 * dy[j]
     cd *= (GAMMA + 1.0) * mach ** 4 / 6.0
+    if cd > 0.0 and mach > 0.5:                # (0.5 is the baseline itself)
+        # with shocks, report the surface-pressure drag instead (about 1.5× the entropy estimate, nearer Euler
+        # results), less its subsonic leading-edge error, which scales with 1/β (Prandtl-Glauert)
+        cd_p = float(np.sum(cpu * su - cpl * sl) / n_air)
+        cd = max(cd, cd_p - _subsonic_drag_error(code, alpha_deg, n_air) / beta)
     cp_star = -2.0 * u_star
     shock = math.nan
     jumps = np.diff(cpu)

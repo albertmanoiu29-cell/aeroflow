@@ -112,8 +112,8 @@ def solve(t: Turbine, wind: float, tsr: float, rho: float = 1.225, pitch_deg: fl
     w2 = ((1.0 - a) * wind) ** 2 + ((1.0 + ap) * omega * r) ** 2
     dq = 0.5 * rho * w2 * b * chord * (cl * np.sin(phi) - cd * np.cos(phi)) * r
     dt = 0.5 * rho * w2 * b * chord * (cl * np.cos(phi) + cd * np.sin(phi))
-    power = float(np.trapz(dq, r)) * omega
-    thrust = float(np.trapz(dt, r))
+    power = float(np.trapezoid(dq, r)) * omega
+    thrust = float(np.trapezoid(dt, r))
     q_area = 0.5 * rho * t.area
     return RotorPoint(tsr, power / (q_area * wind ** 3), thrust / (q_area * wind ** 2), power, thrust, r, a,
                       np.degrees(alpha), dq)
@@ -152,6 +152,6 @@ def weibull_pdf(v: np.ndarray, mean: float, k: float = 2.0) -> np.ndarray:
 def annual_energy(wind: np.ndarray, power: np.ndarray, mean: float, k: float = 2.0) -> tuple[float, float]:
     """Annual energy (Wh) and capacity factor for the power curve at a site with this wind distribution."""
     hours = 8766.0
-    e = float(np.trapz(power * weibull_pdf(wind, mean, k), wind)) * hours
+    e = float(np.trapezoid(power * weibull_pdf(wind, mean, k), wind)) * hours
     rated = float(np.max(power)) if np.max(power) > 0 else 1.0
     return e, e / (rated * hours)

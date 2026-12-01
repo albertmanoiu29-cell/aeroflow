@@ -131,9 +131,14 @@ class TransonicTool(QuickTool):
         from core import transonic as ts
 
         v = self.values()
-        self._sweep = ts.mach_sweep(v["code"], v["alpha"], np.linspace(0.5, 0.88, 12))
-        self._sweep["code"] = v["code"]
-        self.recompute()
+        self.result.setText(self.result.text() + "\nMach sweep running…")
+
+        def done(sweep: dict) -> None:
+            sweep["code"] = v["code"]
+            self._sweep = sweep
+            self.recompute()
+
+        self.run_async(lambda: ts.mach_sweep(v["code"], v["alpha"], np.linspace(0.5, 0.88, 12)), done)
 
     def compute(self, v: dict) -> Output:
         from core import transonic as ts
@@ -405,16 +410,16 @@ class AircraftBuilderTool(QuickTool):
             b.clicked.connect(fn)
             layout.addWidget(b)
 
-    def model(self):
+    def model(self, v: Optional[dict] = None):
         from core.geometry_manager import build_parametric_aircraft
 
-        v = self.values()
+        v = v or self.values()
         return build_parametric_aircraft(v["length"], v["dia"], v["code"], v["span"], v["chord"], v["taper"], v["sweep"],
                                          v["dihedral"], v["wx"], v["wz"], v["hs"], v["hc"], v["vh"], v["vc"],
                                          v["tail"] == "T-tail", {"none": 0, "2": 2, "4": 4}[v["nac"]])
 
     def compute(self, v: dict) -> Output:
-        m = self.model()
+        m = self.model(v)
         pts = np.asarray(m.vertices)
         area = 0.5 * v["span"] * v["chord"] * (1 + v["taper"])
         text = (f"Wing area    {area:7.2f} m²\nAspect ratio {v['span'] ** 2 / area:7.2f}\n"

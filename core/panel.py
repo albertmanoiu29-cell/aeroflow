@@ -58,6 +58,8 @@ class PanelSolution:
     cp: np.ndarray
     upper: np.ndarray        # mask of upper-surface control points
     vt: np.ndarray = None    # signed surface speed (along the clockwise node order), V = 1
+    q: np.ndarray = None     # source strength per panel (for field velocities)
+    gamma: float = 0.0       # vortex strength (the same on every panel)
 
 
 def solve(nodes: np.ndarray, alpha_deg: float) -> PanelSolution:
@@ -109,7 +111,27 @@ def solve(nodes: np.ndarray, alpha_deg: float) -> PanelSolution:
     cm = float(np.sum(-(xc - x0) * fy + yc * fx)) / chord ** 2
     le = int(np.argmin(xc))
     upper = np.arange(n) > le
-    return PanelSolution(alpha_deg, cl, cm, xc, yc, cp, upper, vt)
+    return PanelSolution(alpha_deg, cl, cm, xc, yc, cp, upper, vt, q, float(gam))
+
+
+def field_velocity(nodes: np.ndarray, sol: PanelSolution, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Flow velocity (u, v) at points (x, y) off the surface, free stream speed 1 at ``sol.alpha_deg``."""
+    xn, yn = nodes[:, 0], nodes[:, 1]
+    th = np.arctan2(np.diff(yn), np.diff(xn))
+    x = np.asarray(x, float)[:, None]
+    y = np.asarray(y, float)[:, None]
+    rx0, ry0 = x - xn[None, :-1], y - yn[None, :-1]
+    rx1, ry1 = x - xn[None, 1:], y - yn[None, 1:]
+    beta = np.arctan2(ry1 * rx0 - rx1 * ry0, rx1 * rx0 + ry1 * ry0)
+    lnr = 0.5 * np.log((rx1 * rx1 + ry1 * ry1) / np.maximum(rx0 * rx0 + ry0 * ry0, 1e-300))
+    # panel-frame velocities of unit sources (−ln r1/r0, β)/2π and the vortex (β, ln r1/r0)/2π
+    us = (-lnr * sol.q + beta * sol.gamma) / (2.0 * math.pi)
+    un = (beta * sol.q + lnr * sol.gamma) / (2.0 * math.pi)
+    c, s = np.cos(th), np.sin(th)
+    a = math.radians(sol.alpha_deg)
+    u = math.cos(a) + np.sum(us * c - un * s, axis=1)
+    v = math.sin(a) + np.sum(us * s + un * c, axis=1)
+    return u, v
 
 
 def thickness(nodes: np.ndarray) -> float:

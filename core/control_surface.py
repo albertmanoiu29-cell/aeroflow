@@ -180,9 +180,9 @@ def aileron_power(wing: Planform, y_in: float, y_out: float, tau: float, eta: fl
     half = 0.5 * wing.span
     y = np.linspace(y_in * half, y_out * half, 200)
     ya = np.linspace(0.0, half, 400)
-    i1 = float(np.trapezoid(wing.chord(y) * y, y)) if hasattr(np, "trapezoid") else float(np.trapz(wing.chord(y) * y, y))
+    i1 = float(np.trapezoid(wing.chord(y) * y, y)) if hasattr(np, "trapezoid") else float(np.trapezoid(wing.chord(y) * y, y))
     i2 = float(np.trapezoid(wing.chord(ya) * ya ** 2, ya)) if hasattr(np, "trapezoid") \
-        else float(np.trapz(wing.chord(ya) * ya ** 2, ya))
+        else float(np.trapezoid(wing.chord(ya) * ya ** 2, ya))
     s, b = wing.area, wing.span
     cl_da = 2.0 * a * tau * eta * i1 / (s * b)
     cl_p = -4.0 * a * i2 / (s * b * b)

@@ -6,9 +6,9 @@ from __future__ import annotations
 from typing import Optional
 
 import pyqtgraph as pg
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QTableWidget,
+    QDialog, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -18,6 +18,11 @@ from core import airfoil_db as db
 from ui.cfd_panel import button
 from ui.unit_spin import make_spin
 from visualization.telemetry_charts import _card, _style_plot
+
+
+class _Bridge(QObject):
+    progress = Signal(str)
+    done = Signal(list, str)
 
 
 class AirfoilDatabaseDialog(QDialog):
@@ -84,17 +89,29 @@ class AirfoilDatabaseDialog(QDialog):
             w.valueChanged.connect(lambda _v: self.refresh())
         self._load()
 
-    def _progress(self, text: str) -> None:
-        self.status.setText(text)
-        QApplication.processEvents()
-
     def _load(self) -> None:
-        try:
-            self.entries = db.load_index(self._progress)
-        except Exception as exc:  # noqa: BLE001 - offline on first use
-            self.status.setText(f"Could not get the database: {exc}. It is downloaded once (about 1 MB); check the "
+        """Read the index in a worker thread (the first time it downloads and measures every section, ~15 s)."""
+        import threading
+
+        bridge = _Bridge(self)
+        bridge.progress.connect(self.status.setText)
+        bridge.done.connect(self._loaded)
+        self.status.setText("Loading the airfoil database…")
+
+        def work() -> None:
+            try:
+                bridge.done.emit(db.load_index(bridge.progress.emit), "")
+            except Exception as exc:  # noqa: BLE001 - offline on first use
+                bridge.done.emit([], str(exc))
+
+        threading.Thread(target=work, name="airfoil-db", daemon=True).start()
+
+    def _loaded(self, entries: list, error: str) -> None:
+        if error:
+            self.status.setText(f"Could not get the database: {error}. It is downloaded once (about 1 MB); check the "
                                 "internet connection and open this window again.")
             return
+        self.entries = entries
         self.refresh()
 
     def recompute(self) -> None:          # tool-state restore hook

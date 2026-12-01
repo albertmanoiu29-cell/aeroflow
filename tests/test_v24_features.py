@@ -26,7 +26,7 @@ def test_wind_turbine_below_betz_and_power_curve() -> None:
     e, cf = wt.annual_energy(pc["wind"], pc["power"], 7.5)
     assert 0.25 < cf < 0.5
     v = np.linspace(0, 40, 4001)
-    assert np.trapz(wt.weibull_pdf(v, 7.5), v) == pytest.approx(1.0, abs=1e-3)
+    assert np.trapezoid(wt.weibull_pdf(v, 7.5), v) == pytest.approx(1.0, abs=1e-3)
 
 
 # -- rotor ----------------------------------------------------------------------------------------------------------
@@ -195,7 +195,9 @@ def test_templates_build() -> None:
     from core import templates
 
     for t in templates.TEMPLATES.values():
-        assert len(templates.geometry_model(t).faces) > 1000
+        m = templates.geometry_model(t)
+        assert (m is None) == (t.geometry is None) and (m is None or len(m.faces) > 1000)
+        assert t.tools
 
 
 def test_plugins_load_and_report_errors(tmp_path: Path) -> None:
@@ -290,3 +292,62 @@ def test_batch_help(capsys) -> None:
     assert main.run_batch(["--help"]) == 0
     assert "--batch" in capsys.readouterr().out
     assert main.run_batch(["does-not-exist.py"]) == 2
+
+
+# -- 2.4.1 corrections ---------------------------------------------------------------------------------------------
+def test_autorotation_of_a_light_helicopter() -> None:
+    from core import rotor
+
+    # Bell 206-class: 1,450 kg, 5.08 m rotor; flight manuals give a minimum autorotation sink of about 8.5-10 m/s
+    f = rotor.forward_flight(rotor.Rotor(5.08, 2, 0.33, -10, 210), 1450, 1, 1.0)
+    assert 7.5 < f.autorotation_sink < 10.5
+
+
+def test_roll_damping_is_lifting_line() -> None:
+    from core import stability as st
+
+    ac = st.Aircraft()
+    r = st.analyse(ac, 60.0)
+    assert r.derivs["Cl_p"] == pytest.approx(-math.pi * ac.aspect_ratio / (4 * (ac.aspect_ratio + 4)))
+    roll = next(m for m in r.lateral if m.name == "Roll")
+    assert 0.05 < roll.tau < 0.15                                  # Cessna 172: roll root about −12 to −14 /s
+
+
+def test_icing_trajectories() -> None:
+    from core import icing
+
+    o = naca_outline("0012", 200)
+    small = icing.accrete(o, 0.53, 67.0, 0.5, 10.0, -25.0, 10.0)
+    big = icing.accrete(o, 0.53, 67.0, 0.5, 40.0, -25.0, 10.0)
+    assert small.collection_efficiency < big.collection_efficiency
+    assert small.impingement_limit < big.impingement_limit
+    assert 0 < small.beta0 <= 1.0 and 0 < big.beta0 <= 1.0
+
+
+def test_transonic_wave_drag_uses_the_larger_estimate() -> None:
+    from core import transonic
+
+    r = transonic.solve("0012", 0.85, 0.0)
+    assert 0.025 < r.cd_wave < 0.06
+
+
+def test_quick_tool_csv_and_report() -> None:
+    from PySide6.QtWidgets import QApplication
+
+    _app = QApplication.instance() or QApplication([])
+    from ui.extra_tools import GliderTool
+
+    d = GliderTool()
+    text = d.csv_text()
+    assert text.startswith("# Sailplane") and "chart,curve,x,y" in text and text.count("\n") > 100
+    sec = d.report_section()
+    assert sec.rows and len(sec.images) == len(d.CHARTS) and sec.images[0][1][:4] == b"\x89PNG"
+
+
+def test_profiler_rebinds_imported_names() -> None:
+    from core import polar_generator, profiler
+    from ui import workers
+
+    profiler.instrument()
+    assert workers.sweep_polar is polar_generator.sweep_polar
+    assert getattr(workers.sweep_polar, "__aeroflow_timed__", False)

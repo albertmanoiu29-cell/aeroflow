@@ -73,9 +73,9 @@ def _bemt(rot: Rotor, theta0: float, n: int = 60):
     alpha = theta - lam / r
     dct = 0.5 * sa * (theta * r ** 2 - lam * r)
     cd = rot.cd0 + rot.d2 * alpha ** 2
-    ct = float(np.trapz(dct, r))
-    cpi = float(np.trapz(lam * dct, r))
-    cp0 = float(np.trapz(0.5 * rot.solidity * cd * r ** 3, r))
+    ct = float(np.trapezoid(dct, r))
+    cpi = float(np.trapezoid(lam * dct, r))
+    cp0 = float(np.trapezoid(0.5 * rot.solidity * cd * r ** 3, r))
     return r, lam, dct, alpha, ct, cpi, cp0
 
 

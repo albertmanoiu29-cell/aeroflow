@@ -55,11 +55,19 @@ class RemoteRunDialog(QDialog):
         self.log.setReadOnly(True)
         self.b_test = button("Test connection", "ghost", "", "Log in and look for blockMesh")
         self.b_run = button("Send, run and fetch results", "primary", "", "Copy the case, run Allrun there, copy back")
+        self.b_cancel = button("Cancel", "ghost", "", "Stop the copy or the run")
+        self.b_view = button("View the flow field", "ghost", "", "Open the case's VTK output in a 3-D window")
+        self.b_cancel.setEnabled(False)
         self.b_test.clicked.connect(lambda: self._start(test=True))
         self.b_run.clicked.connect(lambda: self._start(test=False))
+        self.b_cancel.clicked.connect(lambda: self._cancel.set())
+        self.b_view.clicked.connect(self._view)
+        self._cancel = threading.Event()
         buttons = QHBoxLayout()
         buttons.addWidget(self.b_test)
         buttons.addWidget(self.b_run)
+        buttons.addWidget(self.b_cancel)
+        buttons.addWidget(self.b_view)
         buttons.addStretch(1)
         note = QLabel("Uses the OpenSSH client with key login (no passwords are asked or stored): create a key with "
                       "ssh-keygen and copy it to the computer with ssh-copy-id first. After the run the force coefficients are shown here and the "
@@ -105,6 +113,8 @@ class RemoteRunDialog(QDialog):
         case = self.case.text().strip()
         self.b_test.setEnabled(False)
         self.b_run.setEnabled(False)
+        self.b_cancel.setEnabled(True)
+        self._cancel.clear()
 
         def work() -> None:
             try:
@@ -112,7 +122,7 @@ class RemoteRunDialog(QDialog):
                     out = rr.test_connection(h, self._bridge.line.emit)
                     self._bridge.done.emit(True, "Connected: " + out.replace("\n", " · "))
                 else:
-                    rr.run_case(case, h, self._bridge.line.emit)
+                    rr.run_case(case, h, self._bridge.line.emit, cancel=self._cancel)
                     from pathlib import Path
 
                     from core.openfoam_bridge import read_force_coefficients
@@ -133,3 +143,27 @@ class RemoteRunDialog(QDialog):
         self.log.appendPlainText(("✔ " if ok else "✖ ") + text)
         self.b_test.setEnabled(True)
         self.b_run.setEnabled(True)
+        self.b_cancel.setEnabled(False)
+
+    def _view(self) -> None:
+        """The case's foamToVTK output (pressure on the internal field) in a separate 3-D window."""
+        from pathlib import Path
+
+        from core.openfoam_bridge import find_vtk_output
+
+        path = find_vtk_output(Path(self.case.text().strip()))
+        if path is None:
+            self.log.appendPlainText("No VTK output in that case folder yet (the run writes it at the end).")
+            return
+        import pyvista as pv
+        from pyvistaqt import BackgroundPlotter
+
+        mesh = pv.read(str(path))
+        if isinstance(mesh, pv.MultiBlock):
+            mesh = mesh.combine()
+        field = next((f for f in ("p", "U", "p_rgh") if f in mesh.array_names), None)
+        self._plotter = BackgroundPlotter(title=f"{path.parent.parent.name} — flow field")
+        self._plotter.add_mesh(mesh.slice(normal="z") if mesh.n_cells > 200_000 else mesh, scalars=field,
+                               cmap="coolwarm", show_edges=False)
+        self._plotter.add_axes()
+        self.log.appendPlainText(f"Showing {path.name}" + (f", coloured by {field}" if field else ""))

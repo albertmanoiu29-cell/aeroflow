@@ -11,7 +11,9 @@ from typing import Optional, Sequence
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt
+from concurrent.futures import ThreadPoolExecutor
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFormLayout, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget,
 )
@@ -20,6 +22,13 @@ from config.settings import APP_NAME
 from config.theme import PALETTE, mono_font
 from ui.unit_spin import make_spin
 from visualization.telemetry_charts import _card, _style_plot
+
+
+_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="quick-tool")
+
+
+class _Bridge(QObject):
+    done = Signal(int, object, object)          # generation, result, exception
 
 
 @dataclass(frozen=True)
@@ -101,6 +110,11 @@ class QuickTool(QDialog):
         left = QVBoxLayout()
         left.addLayout(form)
         self.add_controls(left)
+        from ui.cfd_panel import button
+
+        b_csv = button("Export data (CSV)…", "ghost", "", "Every chart's curves and the results, for a spreadsheet")
+        b_csv.clicked.connect(self.export_csv)
+        left.addWidget(b_csv)
         left.addWidget(self.result)
         if self.NOTE:
             note = QLabel(self.NOTE)
@@ -137,7 +151,14 @@ class QuickTool(QDialog):
         root.addWidget(scroll)
         root.addWidget(charts, 1)
         self.last: Optional[Output] = None
-        self.recompute()
+        self._gen = 0
+        self._bridge = _Bridge()
+        self._bridge.done.connect(self._finished)
+        self._debounce = QTimer(self)
+        self._debounce.setSingleShot(True)
+        self._debounce.setInterval(120)
+        self._debounce.timeout.connect(self._start)
+        self._apply(*self._run(self.values()))       # the first result synchronously: the window opens filled
 
     # -- for subclasses ---------------------------------------------------------------------------------
     def add_controls(self, layout: QVBoxLayout) -> None:
@@ -155,11 +176,46 @@ class QuickTool(QDialog):
         return v
 
     def recompute(self) -> None:
+        """Recompute after the inputs settle, in a worker thread: slow solvers never freeze the window."""
+        self._debounce.start()
+
+    def run_async(self, fn, done) -> None:
+        """Run ``fn()`` in the worker pool and call ``done(result)`` on the GUI thread (errors go to the results)."""
+        bridge = _Bridge(self)
+        bridge.done.connect(lambda _g, r, e: (self.result.setText(f"⚠ {e}") if e is not None else done(r),
+                                              self.setCursor(Qt.CursorShape.ArrowCursor)))
+        self.setCursor(Qt.CursorShape.BusyCursor)
+        _POOL.submit(lambda: self._call(bridge, fn))
+
+    @staticmethod
+    def _call(bridge: "_Bridge", fn) -> None:
+        try:
+            bridge.done.emit(0, fn(), None)
+        except Exception as exc:  # noqa: BLE001
+            bridge.done.emit(0, None, exc)
+
+    def _run(self, v: dict):
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                out = self.compute(self.values())
+                return self.compute(v), None
         except Exception as exc:  # noqa: BLE001 - show bad inputs instead of crashing the window
+            return None, exc
+
+    def _start(self) -> None:
+        self._gen += 1
+        gen, v = self._gen, self.values()              # read the widgets here, on the GUI thread
+        self.setCursor(Qt.CursorShape.BusyCursor)
+        _POOL.submit(lambda: self._bridge.done.emit(gen, *self._run(v)))
+
+    def _finished(self, gen: int, out, exc) -> None:
+        if gen != self._gen:                           # superseded by newer inputs
+            return
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self._apply(out, exc)
+
+    def _apply(self, out: Optional[Output], exc: Optional[BaseException]) -> None:
+        if exc is not None:
             self.result.setText(f"⚠ {exc}")
             return
         self.last = out
@@ -188,3 +244,49 @@ class QuickTool(QDialog):
                 self._marks[k].show()
             else:
                 self._marks[k].hide()
+
+    # -- export and reports ---------------------------------------------------------------------------------
+    def csv_text(self) -> str:
+        """The results text and every curve as ``chart,curve,x,y`` rows."""
+        out = self.last
+        lines = ["# " + self.TITLE] + ["# " + ln for ln in (out.text.splitlines() if out else [])]
+        lines.append("chart,curve,x,y")
+        for k, ch in enumerate(self.CHARTS):
+            curves = out.charts[k] if out and k < len(out.charts) else []
+            for c in curves:
+                name = (c.name or ch.y).replace(",", ";")
+                lines += [f"{ch.title.replace(',', ';')},{name},{x:.8g},{y:.8g}" for x, y in zip(c.x, c.y)]
+        return "\n".join(lines) + "\n"
+
+    def export_csv(self) -> None:
+        from PySide6.QtWidgets import QFileDialog
+
+        from config.settings import get_paths
+        from utils.validators import sanitize_filename
+
+        path, _ = QFileDialog.getSaveFileName(self, "Export data", str(get_paths().exports /
+                                              f"{sanitize_filename(self.TITLE.split(' (')[0])}.csv"), "CSV (*.csv)")
+        if path:
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(self.csv_text())
+
+    def report_section(self):
+        """A combined-report section: the results as a table and every chart as a picture."""
+        import tempfile
+        from pathlib import Path
+
+        from core import report_book as rb
+        from visualization.telemetry_charts import export_plot_png
+
+        rows = []
+        for ln in (self.last.text.splitlines() if self.last else []):
+            parts = ln.strip().split("  ", 1)
+            rows.append((parts[0].strip(), parts[1].strip()) if len(parts) == 2 else (ln.strip(), ""))
+        d = Path(tempfile.mkdtemp(prefix="aeroflow_tool_"))
+        images = []
+        for k, (ch, pw) in enumerate(zip(self.CHARTS, self.plots)):
+            images.append((ch.title, export_plot_png(pw, d / f"chart{k}.png").read_bytes()))
+        inputs = "; ".join(f"{it.label} {self.spins[it.key].value():g}{(' ' + it.suffix) if it.suffix else ''}"
+                           if isinstance(it, Num) else f"{it.label}: {getattr(self, it.key).currentText()}"
+                           for it in self.INPUTS)
+        return rb.Section(self.TITLE, "Inputs: " + inputs, rows, images)

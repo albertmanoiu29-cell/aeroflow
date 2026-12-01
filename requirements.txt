@@ -16,7 +16,7 @@ numpy-stl>=3.1,<4
 networkx>=3.0,<4            # used by trimesh for mesh repair / graph operations
 
 # --- Numerical computing ---------------------------------------------------
-numpy>=1.26,<3
+numpy>=2.0,<3
 scipy>=1.11,<2
 # JIT-compiled flow-field kernels (5-30x faster solves). Optional at runtime: without it the
 # Instant engine falls back to vectorised NumPy automatically.

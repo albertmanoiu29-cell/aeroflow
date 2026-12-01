@@ -69,8 +69,15 @@ if [ ! -f "$stamp" ]; then
   notify "First start: installing the libraries (about 5 minutes, needs internet)…"
   mkdir -p "$data"
   rm -rf "$venv"
-  "$py" -m venv "$venv" || { notify "Could not create the environment (install python3-venv)."; exit 1; }
-  "$venv/bin/python" -m pip install --upgrade pip wheel > "$data/setup.log" 2>&1 &&
+  if ! "$py" -m venv "$venv" >/dev/null 2>&1; then
+    # stock Debian / Ubuntu ship venv without ensurepip (python3-venv): make the environment bare, then fetch pip
+    rm -rf "$venv"
+    "$py" -m venv --without-pip "$venv" &&
+      { curl -fsSL https://bootstrap.pypa.io/get-pip.py || wget -qO- https://bootstrap.pypa.io/get-pip.py; } |
+        "$venv/bin/python" - > "$data/setup.log" 2>&1 ||
+      { notify "Could not create the environment: install python3-venv (sudo apt install python3-venv)."; exit 1; }
+  fi
+  "$venv/bin/python" -m pip install --upgrade pip wheel >> "$data/setup.log" 2>&1 &&
     "$venv/bin/python" -m pip install -r "$app/requirements.txt" >> "$data/setup.log" 2>&1 ||
     { notify "Library installation failed: see $data/setup.log"; exit 1; }
   if command -v nvidia-smi >/dev/null 2>&1; then

@@ -3,6 +3,22 @@
 All notable changes to AeroFlow Studio. Versions follow [semantic versioning](https://semver.org/);
 download releases from the [Releases page](https://github.com/albertmanoiu29-cell/aeroflow/releases).
 
+## [2.4.1] - 2026-12-01
+
+### Fixed
+- **NumPy 2.4:** new installs that picked up NumPy 2.4 (which removed `numpy.trapz`) failed in the propeller, boundary-layer, control-surface and solid-motor calculations; the program now uses `numpy.trapezoid` and needs NumPy 2.0 or later.
+- **Roll damping** in the stability table now uses lifting-line theory instead of strip theory, which overestimated it by about 50 % (Cessna-class roll time constant 0.07 s, as published).
+- **Icing:** droplet trajectories through the airfoil's potential flow replace the fitted impingement curve: the collection efficiency, its distribution and the impingement limits are now computed (mass-conserving, β ≤ 1).
+- **Transonic wave drag** with shocks is now the surface-pressure drag less its subsonic leading-edge error, about 1.5× the earlier estimate and nearer Euler results.
+- **Templates:** the drone and wind-turbine templates no longer replace the wind-tunnel model with an unrelated propeller.
+
+### Improved
+- **No more freezes:** the analysis tools compute in the background after the inputs settle; the transonic Mach sweep and the first download of the airfoil database run in the background too.
+- **Reports and data:** every analysis tool adds its results table and charts to the combined report, and exports its curves as CSV.
+- **Remote runs** can be cancelled, and the returned flow field opens in a 3-D window.
+- **Performance view** also times solver functions that other modules import by name (e.g. the polar sweep).
+- **Linux AppImage** works on stock Ubuntu / Debian without `python3-venv` (pip is bootstrapped); the macOS disk image builds on a supported runner.
+
 ## [2.4.0] - 2026-11-29
 
 Twelve new analyses, structures and flying qualities, design-data tools, and a much broader workflow.

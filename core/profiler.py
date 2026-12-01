@@ -13,6 +13,7 @@ import importlib
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from collections import defaultdict, deque
@@ -81,7 +82,16 @@ def instrument(targets=DEFAULT_TARGETS) -> int:
             if "." in attr:
                 cls, name = attr.split(".", 1)
                 owner = getattr(mod, cls)
-            setattr(owner, name, _wrap(getattr(owner, name), label))
+            original = getattr(owner, name)
+            wrapped = _wrap(original, label)
+            setattr(owner, name, wrapped)
+            if owner is mod:                       # `from core.x import solve` elsewhere: rebind those names too
+                for other in list(sys.modules.values()):
+                    if other is None or not getattr(other, "__name__", "").startswith(("core.", "ui.")):
+                        continue
+                    for key, val in list(vars(other).items()):
+                        if val is original:
+                            setattr(other, key, wrapped)
             n += 1
         except (ImportError, AttributeError):
             continue

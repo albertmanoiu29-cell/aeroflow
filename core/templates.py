@@ -9,14 +9,14 @@ Each template gives a geometry (a parametric aircraft, a preset or a body), the 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Optional
 
 
 @dataclass(frozen=True)
 class Template:
     title: str
     description: str
-    geometry: dict                         # {"builder": "aircraft", ...kwargs} or {"preset": name}
+    geometry: Optional[dict]               # {"builder": "aircraft", ...kwargs}, {"preset": name} or None (tools only)
     conditions: dict                       # alpha, speed (m/s), altitude (m)
     tools: dict[str, dict] = field(default_factory=dict)
 
@@ -49,22 +49,25 @@ TEMPLATES: dict[str, Template] = {
     "drone": Template(
         "Quadcopter drone",
         "A 2.5 kg camera quad with 10-inch propellers and a 4S battery; opens the drone sizing and the propeller "
-        "noise tools.",
-        {"preset": "propeller"},
+        "noise tools (the wind tunnel keeps its current model).",
+        None,
         {"alpha": 0.0, "speed": 10.0, "altitude": 100.0},
         {"drone": {"spins": {"empty": 1.2, "payload": 0.5, "batt": 0.8, "rotors": 4, "dia": 0.254, "cells": 4}},
          "noise": {"spins": {"d": 0.254, "b": 2, "pd": 0.45, "rpm": 6300, "v": 0, "dist": 10}}}),
     "wind_turbine": Template(
         "Wind turbine (2 MW, 80 m rotor)",
-        "A three-bladed utility turbine at a 7.5 m/s site; opens the wind-turbine tool.",
-        {"preset": "propeller"},
+        "A three-bladed utility turbine at a 7.5 m/s site; opens the wind-turbine tool (the wind tunnel keeps its "
+        "current model).",
+        None,
         {"alpha": 0.0, "speed": 10.0, "altitude": 0.0},
         {"windturbine": {"spins": {"d": 80, "b": 3, "tsr": 7, "rated": 2000, "mean": 7.5}}}),
 }
 
 
 def geometry_model(t: Template) -> Any:
-    """The template's geometry as a GeometryModel."""
+    """The template's geometry as a GeometryModel (None for a tools-only template)."""
+    if t.geometry is None:
+        return None
     from config.settings import GeometryPreset
     from core.geometry_manager import build_parametric_aircraft, build_preset
 
