@@ -1,0 +1,199 @@
+"""Checks for 2.5: fluids, pipe systems and pumps, internal flow in the Live Flow Lab, turbochargers, the internal
+OpenFOAM case writer, engine calibration and the streamline replay."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+
+# -- fluids --------------------------------------------------------------------------------------------------------
+def test_fluid_properties_and_conditions() -> None:
+    from config.settings import FlowConditions
+    from core import fluids
+
+    w = FlowConditions(fluid="Water", temperature_offset_k=5.0).atmosphere          # 20 °C
+    assert w.density == pytest.approx(998.2) and w.dynamic_viscosity == pytest.approx(1.002e-3)
+    assert FlowConditions(fluid="Water", velocity_ms=10).mach < 0.01
+    h2 = FlowConditions(fluid="Hydrogen").atmosphere
+    assert h2.density == pytest.approx(101325 / (4124.2 * 288.15), rel=1e-3)
+    air = FlowConditions().atmosphere
+    assert air.density == pytest.approx(1.225, rel=1e-3)                            # unchanged default
+    assert fluids.cavitation_number("Water", 10.0) == pytest.approx((101325 - 1705) / (0.5 * 999.1 * 100), rel=0.02)
+    assert math.isinf(fluids.cavitation_number("Air", 10.0))
+    oil = fluids.get("Engine oil (SAE 30)")
+    assert oil.properties(273.15 + 100)[1] < oil.properties(273.15 + 20)[1] / 20     # viscosity falls steeply
+
+
+def test_user_fluid_and_unknown_fluid(tmp_path, monkeypatch) -> None:
+    from config.settings import FlowConditions
+    from core import fluids
+    from utils.validators import validate_flow_conditions
+
+    monkeypatch.setattr(fluids, "_user_file", lambda: tmp_path / "fluids.json")
+    fluids.save_user_fluids([fluids.constant_fluid("Slurry", 1300.0, 0.02)])
+    assert FlowConditions(fluid="Slurry").atmosphere.density == pytest.approx(1300.0)
+    safe, res = validate_flow_conditions(FlowConditions(fluid="Nonexistent"))
+    assert safe.fluid == "Air" and res.warnings
+
+
+def test_project_round_trip_keeps_the_fluid(tmp_path) -> None:
+    from config.settings import FlowConditions, GeometryPreset
+    from core.geometry_manager import build_preset
+    from core.project import ProjectState, load_project, save_project
+
+    p = save_project(tmp_path / "p.aeroflow", build_preset(GeometryPreset.NACA_0012),
+                     ProjectState(conditions=FlowConditions(velocity_ms=3.0, fluid="Sea water")))
+    _m, st = load_project(p, tmp_path / "scratch")
+    assert st.conditions.fluid == "Sea water" and st.conditions.velocity_ms == 3.0
+
+
+# -- pipes and pumps --------------------------------------------------------------------------------------------
+def test_pipe_system_and_network_agree() -> None:
+    from core import pipes as P
+
+    a, b = P.Pipe(5, 0.1, k_minor=0.8), P.Pipe(100, 0.1, k_minor=1.77)
+    s = P.SeriesSystem([a, b], P.Pump(), 10.0)
+    op = P.operating_point(s)
+    assert op.head == pytest.approx(s.system_head(op.flow, 998.2, 1e-3), rel=1e-6)
+    net = P.solve_network([P.Node(head=0.0), P.Node(), P.Node(), P.Node(head=10.0)],
+                          [P.Element(0, 1, a), P.Element(1, 2, s.pump), P.Element(2, 3, b)])
+    assert net.converged and net.flows[0] == pytest.approx(op.flow, rel=1e-5)
+    s.pump.on = False
+    assert P.operating_point(s).flow == 0.0                       # non-return valve closed
+    branched = P.solve_network([P.Node(head=30), P.Node(), P.Node(head=10), P.Node(head=5)],
+                               [P.Element(0, 1, P.Pipe(50, 0.15)), P.Element(1, 2, P.Pipe(80, 0.1)),
+                                P.Element(1, 3, P.Pipe(120, 0.1))])
+    assert branched.flows[0] == pytest.approx(branched.flows[1] + branched.flows[2], abs=1e-9)
+
+
+def test_pump_startup_reaches_the_operating_point() -> None:
+    from core import pipes as P
+
+    s = P.SeriesSystem([P.Pipe(5, 0.1, k_minor=0.8), P.Pipe(100, 0.1, k_minor=1.77)], P.Pump(), 10.0)
+    tr = P.startup(s, t_end=20.0, switch_off_at=12.0)
+    q_op = P.operating_point(s).flow
+    k = int(np.searchsorted(tr["t"], 11.0))
+    assert tr["flow"][0] == 0 and tr["flow"][k] == pytest.approx(q_op, rel=0.02) and tr["flow"][-1] < 0.05 * q_op
+
+
+def test_laminar_oil_pressure_drop_is_hagen_poiseuille() -> None:
+    from core import pipes as P
+
+    p = P.Pipe(10.0, 0.05)
+    rho, mu, q = 880.0, 0.29, 1e-3
+    v = q / p.area
+    assert p.head_loss(q, rho, mu) == pytest.approx(32 * mu * 10.0 * v / (rho * P.G * 0.05 ** 2), rel=1e-9)
+
+
+# -- Live Flow Lab internal flow ---------------------------------------------------------------------------------
+def test_duct_flow_and_pump_switch() -> None:
+    from core.ducts import KINDS, duct_mask
+    from core.lbm2d import FlowLab2D
+
+    for k in KINDS:
+        m, ref = duct_mask(k, 200, 80)
+        assert m.shape == (80, 200) and 0.2 < m.mean() < 0.9 and ref > 0
+    lab = FlowLab2D(200, 80)
+    m, ref = duct_mask("Sudden expansion", 200, 80)
+    lab.set_obstacle(m, ref)
+    lab.set_reynolds(100)
+    for _ in range(40):
+        lab.step(50, dye=False, particles=False)
+    running = float(lab.ux[~m].mean())
+    assert running > 0.05 and float(lab.ux[~m].min()) < 0                         # recirculation after the step
+    lab.set_pump(False)
+    for _ in range(80):
+        lab.step(50, dye=False, particles=False)
+    assert abs(float(lab.ux[~m].mean())) < 0.4 * running and lab._pump_level(lab.steps) == 0.0
+    lab.reset()
+    assert not lab.pump_on and lab._inlet_speed() == 0.0
+
+
+# -- turbocharger --------------------------------------------------------------------------------------------
+def test_turbo_match_and_map() -> None:
+    from core import turbo as T
+
+    c, t = T.Compressor(), T.Turbine()
+    r = T.match(c, t, 0.12, 1000.0)
+    assert 1.4 < r.boost_ratio < 2.8 and r.compressor_power == pytest.approx(r.turbine_power, rel=1e-4)
+    more = T.match(c, t, 0.12, 1000.0, wastegate=0.4)
+    assert more.boost_ratio < r.boost_ratio                        # opening the wastegate lowers the boost
+    mp = T.compressor_map(c, 200000.0)
+    assert np.all(np.diff(mp.surge[1]) > 0)                        # surge pressure ratio rises with speed
+    assert 0.0 < c.slip < 1.0
+
+
+# -- internal OpenFOAM case (files only) ------------------------------------------------------------------------
+def test_internal_case_files(tmp_path: Path) -> None:
+    import trimesh
+
+    from config.settings import FlowConditions, GridQuality
+    from core import openfoam_internal as oi
+    from core.geometry_manager import GeometryModel
+
+    cyl = trimesh.creation.cylinder(radius=0.025, height=0.5, sections=32)
+    cyl.apply_transform(trimesh.transformations.rotation_matrix(math.pi / 2, [0, 1, 0]))
+    m = GeometryModel(np.asarray(cyl.vertices), np.asarray(cyl.faces), "pipe", None, ("pipe",))
+    ends = oi.find_ends(m, "x")
+    assert ends.inlet_area == pytest.approx(math.pi * 0.025 ** 2, rel=0.02) and ends.inlet_centre[0] < ends.outlet_centre[0]
+    case = oi.InternalCase(FlowConditions(velocity_ms=1.0, fluid="Water"), "x", GridQuality.COARSE,
+                           rotor=oi.RotorZone((0, 0, 0), (1, 0, 0), 0.02, 0.06, 1500.0))
+    layout, settings, _e = oi.write_internal_case(m, case, tmp_path / "case")
+    d = layout.case_dir
+    stl = (d / "constant/triSurface/geometry.stl").read_text()
+    assert stl.splitlines().count("solid inlet") == 1 and "solid walls" in stl
+    assert "body_inlet" in (d / "0/U").read_text() and "fixedValue; value uniform (1 0 0)" in (d / "0/U").read_text()
+    assert '"body_walls"' in (d / "system/snappyHexMeshDict").read_text()
+    assert "flowRate" in (d / "system/controlDict").read_text()
+    assert "nonRotatingPatches  (body_inlet body_outlet)" in (d / "constant/MRFProperties").read_text()
+    assert np.all(np.asarray(layout.domain_max) - np.asarray(layout.domain_min) < 0.7)     # wraps the part only
+    off = oi.InternalCase(**{**case.__dict__, "rotor": oi.RotorZone((0, 0, 0), on=False)})
+    layout2, _s, _e = oi.write_internal_case(m, off, tmp_path / "case2")
+    assert not (layout2.case_dir / "constant/MRFProperties").exists()
+    assert oi.first_cell_height(10.0, 1.0, 1.5e-5) == pytest.approx(1.3e-3, rel=0.5)
+
+
+# -- calibration -----------------------------------------------------------------------------------------------
+def test_calibration_band(tmp_path, monkeypatch) -> None:
+    from core import calibration as cal
+
+    monkeypatch.setattr(cal, "_file", lambda: tmp_path / "cal.json")
+    assert cal.band() is None
+    for a, (ci, co) in enumerate(((0.2, 0.18), (0.4, 0.37), (0.6, 0.55), (0.8, 0.74))):
+        cal.add(cal.Pair("wing", "Air", float(a), 50.0, ci, 0.01, co, 0.012))
+    b = cal.band()
+    assert b.n == 4 and b.cl_error == pytest.approx(0.04, abs=0.011) and b.cd_error_rel == pytest.approx(1 / 6, rel=1e-6)
+    assert b.cl_fit[1] == pytest.approx(0.93, abs=0.02)
+
+
+# -- streamline replay helper ------------------------------------------------------------------------------------
+def test_replay_reveals_segments_in_order() -> None:
+    import pyvista as pv
+
+    from visualization.replay import StreamlineReplay
+
+    class Plot:
+        def add_mesh(self, *a, **k):
+            return None
+
+        def render(self):
+            return None
+
+        def remove_actor(self, *a, **k):
+            return None
+
+    pts = np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [0, 1, 0], [1, 1, 0]], float)
+    lines = pv.PolyData(pts, lines=np.array([3, 0, 1, 2, 2, 3, 4]))
+    lines.point_data["IntegrationTime"] = np.array([0, 1, 2, 0, 1], float)
+    lines.point_data["velocity"] = np.tile([1.0, 0, 0], (5, 1))
+    rp = StreamlineReplay(Plot(), lines, 1.0)
+    rp.frame(0.5, render=False)
+    assert rp.poly.n_lines == 0
+    rp.frame(1.0, render=False)
+    assert rp.poly.n_lines == 2 and rp.heads.n_points == 2          # first segment of each line, two fronts
+    rp.frame(5.0, render=False)
+    assert rp.poly.n_lines == 3

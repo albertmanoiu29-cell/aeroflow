@@ -25,6 +25,14 @@ Colour conventions are the same in every view:
 - **Speed:** the colour scale is centred on the freestream speed, so undisturbed air is the middle colour. Accelerated air is warm and slowed air (stagnation, wake) is cool.
 - **Pressure (Cp):** a diverging blue–white–red scale that is symmetric about Cp = 0. Blue is suction and red is high pressure.
 
+## What's new in 2.5
+
+- **Internal flow:** a pipe-system tool with a pump you can switch on and off (operating point, NPSH, start-up), flow through ducts, nozzles, valves and bends in the Live Flow Lab, and OpenFOAM internal flow through your own parts with an impeller zone.
+- **Turbochargers:** compressor maps with surge and choke, turbine matching and boost.
+- **17 fluids and your own** in every solver, with cavitation warnings for liquids.
+- **Streamline replay:** watch the streamlines flow over and through the shape, coloured by speed or deflection, and save it as a video.
+- **Accuracy:** the Instant engine is calibrated against your OpenFOAM runs, wall-mesh (y+) checks, and new validation cases.
+
 ## What's new in 2.4
 
 - **New analyses** (Tools ▸ More analyses): wind turbines (power curve, annual energy), rotorcraft (hover, forward flight, autorotation), a **transonic airfoil solver** that captures shock waves, propeller and rotor noise in dB(A), airfoil icing, aerodynamic skin heating, drone / eVTOL sizing and sailplane performance (MacCready, thermalling).

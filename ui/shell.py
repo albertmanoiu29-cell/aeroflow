@@ -179,10 +179,10 @@ class HomePage(QWidget):
         HomeEntry("flight", "Flight dynamics", "Trim, short period and phugoid", "plane"),
     )
     WHATS_NEW = (
-        ("New analyses", "Wind turbines, rotorcraft, transonic shocks, noise, icing, skin heating, drones, gliders."),
-        ("Structures and stability", "Wing loads and divergence; stability derivatives with flying-quality levels."),
-        ("Design and data", "Parametric aircraft builder, AVL / XFLR5 / SU2 export, 1,600 UIUC airfoils, polar fits."),
-        ("Workflow", "Templates, tutorials, batch runs, SSH runs, plugins, a validation report, 5 languages."),
+        ("Internal flow", "Pipes and pumps you switch on and off, ducts in the Live Flow Lab, OpenFOAM inside parts."),
+        ("Fluids", "Water, oils, fuels, coolants, gases and your own, with cavitation warnings."),
+        ("Streamline replay", "Watch the flow travel over and through the shape, and save it as a video."),
+        ("Turbochargers and accuracy", "Compressor maps and matching; Instant engine calibrated on your runs."),
     )
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:

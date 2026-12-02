@@ -3,6 +3,27 @@
 All notable changes to AeroFlow Studio. Versions follow [semantic versioning](https://semver.org/);
 download releases from the [Releases page](https://github.com/albertmanoiu29-cell/aeroflow/releases).
 
+## [2.5.0] - 2026-12-02
+
+Internal flow, pumps you can switch on and off, other fluids, and animated streamlines.
+
+### Internal flow and pumps
+- **Pipe system and pump** (Tools): pipes, bends, valves, filters and heat exchangers between two tanks with a pump; Darcy-Weisbach / Colebrook friction and fitting losses, pump and system curves, the operating point, efficiency, shaft power and NPSH; switch the pump on or off, simulate its start-up and run-down, and watch the flow move in an animated schematic. Branched networks from scripts (`pipes.solve_network`).
+- **Live Flow Lab, inside:** ducts, sudden expansions, nozzles, venturis, orifice plates, half-open valves, dog-leg bends and a duct with a cylinder, with a **pump / fan switch** that spools the flow up and runs it down.
+- **Internal flow with OpenFOAM** (Simulation): flow through a part from its inlet to its outlet (pipes, manifolds, valve bodies, pump and turbine housings) with wall layers, the pressure drop, the flow rate, the loss coefficient and a y+ check; an **impeller zone (MRF) you can switch on and off**; a 3-D view of the streamlines from the inlet, with a replay.
+- **Turbocharger and centrifugal compressor:** compressor map with surge and choke, turbine matching, boost pressure, outlet temperature and the impeller velocity triangle.
+
+### Fluids
+- **17 fluids and your own:** water, sea water, oils, petrol, diesel, kerosene, glycol coolant, glycerol, R-134a, liquid nitrogen, hydrogen, helium, nitrogen, CO₂, natural gas and steam, with temperature-dependent properties (Tools ▸ Fluids). The wind tunnel, OpenFOAM and the pipe tools use the chosen fluid; liquids show the cavitation number and warn where the surface pressure would make them boil.
+
+### Animated streamlines
+- **Streamline replay** (Simulation ▸ Streamline replay): the lines start upstream and grow over and around the shape to where they end, coloured by speed or by how far the shape deflects them; **File ▸ Save streamline replay video** records it with a slow camera orbit.
+
+### Accuracy
+- **Engine calibration:** every OpenFOAM run is paired with an Instant-engine solve; Instant results show their typical difference from OpenFOAM on your geometries, and Tools ▸ Engine calibration plots the pairs.
+- **Wall mesh check:** OpenFOAM results warn when y+ is outside the wall functions' range and suggest the first-cell height.
+- **Validation report:** six new cases (pipe friction against Colebrook and Hagen-Poiseuille, the pump energy balance, cylinder vortex shedding at Re 100 against Williamson, water properties against NIST).
+
 ## [2.4.1] - 2026-12-01
 
 ### Fixed

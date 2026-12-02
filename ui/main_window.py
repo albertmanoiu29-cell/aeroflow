@@ -611,6 +611,8 @@ class MainWindow(QMainWindow):
         a(m_sim, "Use OpenFOAM", lambda: self._set_engine(SolverEngine.OPENFOAM))
         a(m_sim, "OpenFOAM setup guide…", self._show_setup_dialog)
         a(m_sim, "Re-detect OpenFOAM", self.detect_openfoam)
+        a(m_sim, "Internal flow (OpenFOAM: pipes, housings, pumps)…", self.open_internal_flow, "",
+          "Flow through a part from its inlet to its outlet, with an impeller zone you can switch on and off")
         a(m_sim, "Run on another computer (SSH)…", self.open_remote, "",
           "Send an OpenFOAM case to a workstation or server, run it there and fetch the results")
         m_sim.addSeparator()
@@ -1478,6 +1480,27 @@ class MainWindow(QMainWindow):
         for w in result.warnings:
             log.warning(w)
         c = result.conditions
+        from core import calibration
+
+        if result.engine == "OpenFOAM" and not (result.extra and result.extra.get("transient")):
+            calibration.record_async(model, c, k.cl, k.cd)       # Instant vs OpenFOAM pairs, for the band
+        cal_note = ""
+        if result.engine == "Instant Aero Engine":
+            b = calibration.band(geometry=model.name)
+            if b is not None:
+                cal_note = f" (±{b.cl_error:.3f} CL, ±{b.cd_error_rel * 100:.0f} % CD vs OpenFOAM on {b.n} of your runs)"
+        yp = result.surface.extra.get("yPlus") if result.surface is not None else None
+        if yp is not None and len(yp):
+            import numpy as np
+
+            from core.openfoam_internal import first_cell_height
+
+            mean_yp = float(np.mean(yp))
+            if not 30.0 <= mean_yp <= 300.0:
+                atm = c.atmosphere
+                h = first_cell_height(c.velocity_ms, max(model.info.chord_m, 1e-6), atm.dynamic_viscosity / atm.density)
+                self.notify(f"Wall mesh: mean y+ {mean_yp:.0f}, the wall functions want 30-300 — a first cell about "
+                            f"{h * 1e3:.3g} mm high gives y+ ≈ 50 (change the mesh level or the layers).", "warning")
         if c.fluid != "Air" and result.surface is not None and len(result.surface.cp):
             import numpy as np
 
@@ -1492,7 +1515,7 @@ class MainWindow(QMainWindow):
         log.success("%s: CL %+.4f · CD %.5f · CM %+.4f · L/D %.1f · Re %.2e (%.2f s)", result.engine, k.cl, k.cd,
                     k.cm, k.l_over_d, k.reynolds, result.elapsed_s)
         self._status(f"Solved at α {k.alpha_deg:+.1f}° in {result.elapsed_s:.2f} s — CL {k.cl:+.3f} · "
-                     f"CD {k.cd:.4f} · L/D {k.l_over_d:.1f}")
+                     f"CD {k.cd:.4f} · L/D {k.l_over_d:.1f}{cal_note}")
         if k.stalled:
             log.warning("The wing is stalled at α = %.1f° (stall ≈ %.1f°).", k.alpha_deg, k.stall_alpha_deg)
 
@@ -2422,6 +2445,11 @@ class MainWindow(QMainWindow):
         from ui.extra_tools import open_extra
 
         return open_extra(self, key)
+
+    def open_internal_flow(self) -> Any:
+        from ui.internal_flow_dialog import InternalFlowDialog
+
+        return self._show_tool("internal", InternalFlowDialog)
 
     def open_pipes(self) -> Any:
         from ui.pipe_dialog import PipeSystemDialog

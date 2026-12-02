@@ -669,6 +669,51 @@ class TurboTool(QuickTool):
         return Output(text, [curves, vec])
 
 
+# -- Instant engine calibration against OpenFOAM ---------------------------------------------------------------
+class CalibrationTool(QuickTool):
+    TITLE = "Engine calibration (Instant vs OpenFOAM)"
+    NOTE = ("Every OpenFOAM run is paired automatically with an Instant-engine solve of the same case. The band below "
+            "is how far the Instant engine typically is from OpenFOAM on your geometries; Instant results show it in "
+            "the status bar. Nothing is corrected silently.")
+    INPUTS = (Choice("which", "Pairs", ("All geometries", "The current geometry")),)
+    CHARTS = (Chart("Lift: OpenFOAM against Instant", "CL Instant", "CL OpenFOAM"),
+              Chart("Drag: OpenFOAM against Instant", "CD Instant", "CD OpenFOAM"))
+
+    def add_controls(self, layout: QVBoxLayout) -> None:
+        b = button("Forget all pairs", "ghost", "", "Start the calibration again")
+        b.clicked.connect(lambda: (__import__("core.calibration", fromlist=["x"]).clear(), self.recompute()))
+        layout.addWidget(b)
+
+    def compute(self, v: dict) -> Output:
+        from core import calibration as cal
+
+        pairs = cal.load()
+        geo = None
+        if v["which"] == "The current geometry":
+            m = getattr(getattr(self.parent(), "geometry_mgr", None), "model", None)
+            geo = m.name if m is not None else None
+            pairs = [p for p in pairs if p.geometry == geo]
+        if not pairs:
+            return Output("No pairs yet: run OpenFOAM on a geometry (Simulation ▸ Use OpenFOAM, then Run); each run "
+                          "adds one.")
+        b = cal.band(pairs)
+        ci = [p.cl_instant for p in pairs]
+        co = [p.cl_openfoam for p in pairs]
+        di = [p.cd_instant for p in pairs]
+        do = [p.cd_openfoam for p in pairs]
+        text = f"{len(pairs)} pair(s)" + (f" for {geo}" if geo else "")
+        if b is not None:
+            text += (f"\nCL: median difference ±{b.cl_error:.4f}; fit CL_OF ≈ {b.cl_fit[0]:+.4f} + {b.cl_fit[1]:.3f} × CL_I"
+                     f"\nCD: median difference ±{b.cd_error_rel * 100:.1f} %; fit CD_OF ≈ {b.cd_fit[0]:+.5f} + "
+                     f"{b.cd_fit[1]:.3f} × CD_I")
+        else:
+            text += "\nThree pairs are needed for a band."
+        lo1, hi1 = min(ci + co), max(ci + co)
+        lo2, hi2 = min(di + do), max(di + do)
+        return Output(text, [[Curve("pairs", ci, co, "scatter"), Curve("equal", [lo1, hi1], [lo1, hi1], "dash")],
+                             [Curve("pairs", di, do, "scatter"), Curve("equal", [lo2, hi2], [lo2, hi2], "dash")]])
+
+
 #: key -> (menu text, class, tooltip)
 EXTRA_TOOLS: dict[str, tuple[str, type, str]] = {
     "windturbine": ("Wind turbine (power curve, annual energy)…", WindTurbineTool,
@@ -691,6 +736,8 @@ EXTRA_TOOLS: dict[str, tuple[str, type, str]] = {
                 "Build a fuselage, wing, tails and nacelles from sliders; load into the wind tunnel or export"),
     "turbo": ("Turbocharger and centrifugal compressor…", TurboTool,
               "Compressor map with surge and choke, turbine matching, boost pressure and the velocity triangle"),
+    "calibration": ("Engine calibration (Instant vs OpenFOAM)…", CalibrationTool,
+                    "How far the Instant engine is from OpenFOAM on your own runs"),
     "fluids": ("Fluids (water, oils, fuels, gases, your own)…", FluidsTool,
                "Properties against temperature of every fluid the solvers can use; add your own"),
     "polarfit": ("Fit a measured polar…", PolarFitTool,

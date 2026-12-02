@@ -141,7 +141,42 @@ def _consistency() -> list[Case]:
                  1e-6, unit="N")]
 
 
-GROUPS: tuple[Callable[[], list[Case]], ...] = (_airfoils, _wings, _gas, _transonic, _rotors, _consistency)
+def _internal() -> list[Case]:
+    from config.settings import FlowConditions
+    from core import pipes
+    from core.lbm2d import FlowLab2D
+    from core.shapes2d import Obstacle2D, build_mask, builtin_outline
+
+    def colebrook(re: float, rr: float) -> float:          # the implicit equation, solved exactly
+        f = 0.02
+        for _ in range(60):
+            f = (-2.0 * math.log10(rr / 3.7 + 2.51 / (re * math.sqrt(f)))) ** -2
+        return f
+
+    s = pipes.SeriesSystem([pipes.Pipe(5, 0.1, k_minor=0.8), pipes.Pipe(100, 0.1, k_minor=1.77)], pipes.Pump(), 10.0)
+    op = pipes.operating_point(s)
+    lab = FlowLab2D(600, 240)
+    d = 0.08 * 240
+    lab.set_obstacle(build_mask(builtin_outline(Obstacle2D.CYLINDER), 600, 240, d, 0.0, (144.0, 120.37)), d)
+    lab.frontal_length = d
+    lab.set_reynolds(100.0)
+    while lab.time < 150.0:
+        lab.step(50, dye=False, particles=False)
+    water = FlowConditions(fluid="Water", temperature_offset_k=5.0).atmosphere          # 20 °C
+    return [Case("Internal flow and fluids", "Turbulent pipe friction, Re 10⁵, ε/D 10⁻⁴", "Colebrook-White (exact)",
+                 colebrook(1e5, 1e-4), pipes.friction_factor(1e5, 1e-4), 0.02),
+            Case("Internal flow and fluids", "Laminar pipe friction, Re 1000", "Hagen-Poiseuille 64/Re", 0.064,
+                 pipes.friction_factor(1000.0, 0.0), 1e-9),
+            Case("Internal flow and fluids", "Pump head = system head at the operating point", "energy balance",
+                 s.system_head(op.flow, 998.2, 1e-3), op.head, 1e-6, unit="m"),
+            Case("Internal flow and fluids", "Cylinder vortex shedding, Re 100 (Live Flow Lab)",
+                 "Williamson (1996): St = 0.164", 0.164, lab.strouhal() or math.nan, 0.06),
+            Case("Internal flow and fluids", "Water density at 20 °C", "NIST", 998.2, water.density, 2e-3, unit="kg/m³"),
+            Case("Internal flow and fluids", "Water viscosity at 20 °C", "NIST", 1.002e-3, water.dynamic_viscosity, 5e-3,
+                 unit="Pa s")]
+
+
+GROUPS: tuple[Callable[[], list[Case]], ...] = (_airfoils, _wings, _gas, _transonic, _rotors, _consistency, _internal)
 
 
 def run_all(progress: Callable[[str], None] | None = None) -> list[Case]:
