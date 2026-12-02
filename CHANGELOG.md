@@ -3,6 +3,11 @@
 All notable changes to AeroFlow Studio. Versions follow [semantic versioning](https://semver.org/);
 download releases from the [Releases page](https://github.com/albertmanoiu29-cell/aeroflow/releases).
 
+## [2.5.1] - 2026-12-02
+
+### Fixed
+- **Streamline replay** no longer shows where the lines will go: the paths ahead of the moving fronts were drawn faintly as dots. Now only the flow already travelled is visible, every front has its marker, the colours span the speeds actually present, and the streamlines' legend no longer overlaps the replay's.
+
 ## [2.5.0] - 2026-12-02
 
 Internal flow, pumps you can switch on and off, other fluids, and animated streamlines.

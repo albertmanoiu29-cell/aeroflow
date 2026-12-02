@@ -192,8 +192,8 @@ def test_replay_reveals_segments_in_order() -> None:
     lines.point_data["velocity"] = np.tile([1.0, 0, 0], (5, 1))
     rp = StreamlineReplay(Plot(), lines, 1.0)
     rp.frame(0.5, render=False)
-    assert rp.poly.n_lines == 0
+    assert rp.poly.n_lines == 0 and rp.poly.n_verts == 0 and rp.heads.n_verts == 0     # nothing ahead is drawn
     rp.frame(1.0, render=False)
-    assert rp.poly.n_lines == 2 and rp.heads.n_points == 2          # first segment of each line, two fronts
+    assert rp.poly.n_lines == 2 and rp.heads.n_verts == 2           # first segment of each line, two fronts drawn
     rp.frame(5.0, render=False)
     assert rp.poly.n_lines == 3

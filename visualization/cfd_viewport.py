@@ -1697,10 +1697,11 @@ class CFDViewport(QWidget):
         except ValueError:
             return False
         self._replay = {"rp": rp, "T": rp.T}
-        for name in (ACTOR_STREAMLINES, ACTOR_PARTICLES):
+        for name in (ACTOR_STREAMLINES, ACTOR_PARTICLES, ACTOR_USER_LINES):
             actor = self.plotter.actors.get(name)
             if actor is not None:
                 actor.SetVisibility(False)
+        self._remove_layer_bar("streamlines")             # one legend: the replay's
         return True
 
     def _replay_frame(self, tau: float) -> None:
@@ -1741,10 +1742,13 @@ class CFDViewport(QWidget):
             timer.stop()
         if getattr(self, "_replay", None) is not None:
             self._replay["rp"].remove()
-            for name in (ACTOR_STREAMLINES, ACTOR_PARTICLES):
+            for name in (ACTOR_STREAMLINES, ACTOR_PARTICLES, ACTOR_USER_LINES):
                 actor = self.plotter.actors.get(name)
                 if actor is not None:
                     actor.SetVisibility(True)
+            self._replay = None
+            self._build_streamlines()                       # brings the streamlines' legend back
+            self._build_particles()
             self._replay = None
             self.plotter.render()
 

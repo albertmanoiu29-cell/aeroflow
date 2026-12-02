@@ -48,11 +48,14 @@ class StreamlineReplay:
             title, cm, clim = "Flow deflection (°)", "magma", (0.0, max(float(np.percentile(scal, 99)), 5.0))
         else:
             scal = (np.linalg.norm(vel, axis=1) / max(v_ref, 1e-12)) if vel is not None else np.ones(len(pts))
-            title, cm, clim = "Speed V/V ref", cmap, (0.0, max(float(np.percentile(scal, 99.5)), 1.0))
+            lo, hi = (float(np.percentile(scal, q)) for q in (1.0, 99.5))
+            title, cm, clim = "Speed V/V ref", cmap, (lo, max(hi, lo + 0.05))     # the speeds actually present
         self.poly = pv.PolyData(pts.copy())
+        self.poly.verts = np.empty(0, dtype=np.int64)      # PolyData(points) draws every point: no preview of the paths
         self.poly.point_data["replay"] = scal.astype(np.float32)
         self.poly.lines = np.empty(0, dtype=np.int64)
-        self.heads = pv.PolyData(pts[:1].copy())
+        self.heads = pv.PolyData(np.zeros((1, 3)))
+        self.heads.verts = np.empty(0, dtype=np.int64)
         args = dict(bar_args or {})
         args.setdefault("title", title)
         plotter.add_mesh(self.poly, name="replay_lines", scalars="replay", cmap=cm, clim=clim, line_width=3,
@@ -68,7 +71,11 @@ class StreamlineReplay:
         idx = np.searchsorted(self.keys, np.arange(self.n_lines) * self.big + tau, side="right") - 1
         started = (idx >= 0) & (self.line[np.clip(idx, 0, None)] == np.arange(self.n_lines))
         front = self.b[idx[started]]
-        self.heads.points = self.pts[front] if front.size else self.pts[:1] * np.nan
+        if front.size:
+            self.heads.points = self.pts[front]
+            self.heads.verts = np.column_stack([np.ones(front.size, np.int64), np.arange(front.size)]).ravel()
+        else:
+            self.heads.verts = np.empty(0, dtype=np.int64)
         if render:
             self.plotter.render()
 
