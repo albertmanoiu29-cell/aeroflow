@@ -637,6 +637,8 @@ class MainWindow(QMainWindow):
           "Longitudinal stability from the last polar")
         a(m_tools, "Propeller analysis (BEM)…", self.open_propeller_tool, "", "Blade-element momentum theory")
         m_tools.addSeparator()
+        a(m_tools, "Pipe system and pump (internal flow)…", self.open_pipes, "",
+          "Pipes, bends, valves and a pump you can switch on and off: flow rate, pressure drop, NPSH, start-up")
         a(m_tools, "Airfoil database (UIUC)…", self.open_airfoil_db, "",
           "1,600 measured airfoil shapes: search by name, thickness and camber, analyse or save them")
         a(m_tools, "Performance (where the time goes)…", self.open_profiler, "",
@@ -1467,6 +1469,18 @@ class MainWindow(QMainWindow):
             self.polar_mini.set_current(k.alpha_deg, k.cl, k.cd)
         for w in result.warnings:
             log.warning(w)
+        c = result.conditions
+        if c.fluid != "Air" and result.surface is not None and len(result.surface.cp):
+            import numpy as np
+
+            from core.fluids import cavitation_number
+
+            sigma = cavitation_number(c.fluid, c.velocity_ms, c.altitude_m, c.temperature_offset_k)
+            cp_min = float(np.min(result.surface.cp))
+            if cp_min < -sigma:
+                share = float(np.mean(result.surface.cp < -sigma)) * 100.0
+                self.notify(f"Cavitation: Cp falls to {cp_min:.2f}, below −σ = {-sigma:.2f} on {share:.1f} % of the "
+                            f"surface — {c.fluid} boils there at this speed.", "warning")
         log.success("%s: CL %+.4f · CD %.5f · CM %+.4f · L/D %.1f · Re %.2e (%.2f s)", result.engine, k.cl, k.cd,
                     k.cm, k.l_over_d, k.reynolds, result.elapsed_s)
         self._status(f"Solved at α {k.alpha_deg:+.1f}° in {result.elapsed_s:.2f} s — CL {k.cl:+.3f} · "
@@ -2367,6 +2381,11 @@ class MainWindow(QMainWindow):
         from ui.extra_tools import open_extra
 
         return open_extra(self, key)
+
+    def open_pipes(self) -> Any:
+        from ui.pipe_dialog import PipeSystemDialog
+
+        return self._show_tool("pipes", PipeSystemDialog)
 
     def open_airfoil_db(self) -> Any:
         from ui.airfoil_db_dialog import AirfoilDatabaseDialog

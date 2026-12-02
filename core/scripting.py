@@ -28,13 +28,13 @@ MODULES = ("panel", "lifting_line", "boundary_layer", "entry", "unsteady", "corr
            "slipstream", "engine_cycles", "hybrid", "shape_opt", "inverse_design", "weight_balance", "landing",
            "mission", "trajectory", "nozzle", "gasdynamics", "bem", "doe", "expdata", "materials", "wind_turbine",
            "rotor", "transonic", "acoustics", "icing", "aeroheating", "drone", "glider", "aeroelastic", "stability",
-           "exporters", "airfoil_db", "validation")
+           "exporters", "airfoil_db", "validation", "fluids", "pipes")
 
 TOOLS = {"airfoil": "open_airfoil_tool", "aircraft": "open_aircraft_tool", "mission": "open_mission_tool",
          "wing": "open_wing_tool", "calc": "open_aero_calc", "propeller": "open_propeller_tool",
          "unsteady": "open_unsteady", "controls": "open_control_surfaces", "slipstream": "open_slipstream",
          "entry": "open_entry", "shapeopt": "open_shape_opt", "inverse": "open_inverse", "wb": "open_weight_balance",
-         "corrections": "open_corrections", "share": "open_share"}
+         "corrections": "open_corrections", "share": "open_share", "pipes": "open_pipes"}
 
 
 class ScriptError(RuntimeError):

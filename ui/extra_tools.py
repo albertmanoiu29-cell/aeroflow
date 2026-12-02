@@ -11,6 +11,7 @@ import numpy as np
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from config.settings import isa_atmosphere
+from core.fluids import all_fluids
 from ui.cfd_panel import button
 from ui.quick_tool import Chart, Choice, Curve, Num, Output, QuickTool
 
@@ -545,6 +546,82 @@ class PolarFitTool(QuickTool):
         return Output("\n".join(lines), [lift, drag])
 
 
+# -- fluid library --------------------------------------------------------------------------------------------
+class FluidsTool(QuickTool):
+    TITLE = "Fluids (properties and your own fluids)"
+    NOTE = ("The fluids every solver can use (Flow conditions ▸ Fluid). Liquids: handbook tables at 1 atm; gases: ideal "
+            "gas with Sutherland viscosity. Your fluids have constant properties and are saved in the data folder.")
+    INPUTS = (Choice("fluid", "Fluid", tuple(all_fluids())),
+              Num("t", "Temperature", -200, 400, 15, 1, "°C", 1), Num("alt", "Altitude (ambient pressure)", 0, 15, 0, 1, "km", 0.5),
+              Num("v", "Flow speed (for Re, σ)", 0, 300, 10, 1, "m/s", 1), Num("l", "Length (for Re)", 0.001, 100, 1, 3, "m", 0.1))
+    CHARTS = (Chart("Density", "temperature (°C)", "kg/m³"), Chart("Dynamic viscosity", "temperature (°C)", "mPa·s"))
+
+    def add_controls(self, layout: QVBoxLayout) -> None:
+        b = button("Add your fluid…", "ghost", "", "A fluid with constant density, viscosity and speed of sound")
+        b.clicked.connect(self._add)
+        layout.addWidget(b)
+
+    def _add(self) -> None:
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLineEdit
+
+        from core import fluids
+        from ui.unit_spin import make_spin
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Add a fluid")
+        name = QLineEdit()
+        rho = make_spin(0.01, 25000, 1000, 2, "kg/m³", 10)
+        mu = make_spin(0.0001, 1e6, 1.0, 4, "mPa·s", 0.1)
+        a = make_spin(10, 6000, 1400, 0, "m/s", 10)
+        pv = make_spin(0, 1e4, 2.3, 3, "kPa", 0.1)
+        form = QFormLayout(dlg)
+        for label, w in (("Name", name), ("Density", rho), ("Viscosity", mu), ("Speed of sound", a),
+                         ("Vapour pressure", pv)):
+            form.addRow(label, w)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        form.addRow(bb)
+        if dlg.exec() != QDialog.DialogCode.Accepted or not name.text().strip():
+            return
+        mine = list(fluids.user_fluids().values())
+        mine = [f for f in mine if f.name != name.text().strip()]
+        mine.append(fluids.constant_fluid(name.text().strip(), rho.value(), mu.value() * 1e-3, a.value(), pv.value() * 1e3))
+        fluids.save_user_fluids(mine)
+        self.fluid.clear()
+        self.fluid.addItems(list(fluids.all_fluids()))
+        self.fluid.setCurrentText(name.text().strip())
+        win = self.parent()
+        combo = getattr(getattr(win, "cfd_panel", None), "fluid", None)
+        if combo is not None and combo.findText(name.text().strip()) < 0:
+            combo.addItem(name.text().strip())
+
+    def compute(self, v: dict) -> Output:
+        from config.settings import isa_atmosphere
+        from core import fluids
+
+        f = fluids.get(v["fluid"])
+        p = isa_atmosphere(v["alt"] * 1e3).pressure_pa
+        tk = v["t"] + 273.15
+        if f is None:                                    # air: ideal gas at the ambient pressure
+            f = fluids.Fluid("Air", fluids.GAS)
+        rho, mu, a, pv = f.properties(tk, p)
+        lo, hi = f.range_c if f.kind == fluids.LIQUID else (-50.0, 300.0)
+        ts = np.linspace(lo, hi, 60)
+        props = [f.properties(t + 273.15, p) for t in ts]
+        re = rho * v["v"] * v["l"] / mu if mu > 0 else math.inf
+        text = (f"{f.name} ({f.kind}){': ' + f.note if f.note else ''}\nDensity     {rho:10.4g} kg/m³\n"
+                f"Viscosity   {mu * 1e3:10.4g} mPa·s\nKinematic   {mu / rho:10.4g} m²/s\nSpeed of sound {a:7.0f} m/s\n"
+                f"Reynolds    {re:10.3g}\nMach        {v['v'] / a:10.4f}")
+        if f.kind == fluids.LIQUID:
+            sigma = (p - pv) / (0.5 * rho * v["v"] ** 2) if v["v"] > 0 else math.inf
+            text += f"\nVapour pressure {pv / 1e3:.3g} kPa\nCavitation σ {sigma:.2f}"
+            if not lo <= v["t"] <= hi:
+                text += f"\n⚠ outside the table ({lo:g} … {hi:g} °C): values are held at the end"
+        return Output(text, [[Curve("", ts, [q[0] for q in props])], [Curve("", ts, [q[1] * 1e3 for q in props])]],
+                      [v["t"], v["t"]])
+
+
 #: key -> (menu text, class, tooltip)
 EXTRA_TOOLS: dict[str, tuple[str, type, str]] = {
     "windturbine": ("Wind turbine (power curve, annual energy)…", WindTurbineTool,
@@ -565,6 +642,8 @@ EXTRA_TOOLS: dict[str, tuple[str, type, str]] = {
                   "Derivative table, longitudinal and lateral modes and their MIL-F-8785C levels"),
     "builder": ("Parametric aircraft builder (and AVL / XFLR5 / SU2 export)…", AircraftBuilderTool,
                 "Build a fuselage, wing, tails and nacelles from sliders; load into the wind tunnel or export"),
+    "fluids": ("Fluids (water, oils, fuels, gases, your own)…", FluidsTool,
+               "Properties against temperature of every fluid the solvers can use; add your own"),
     "polarfit": ("Fit a measured polar…", PolarFitTool,
                  "Lift slope, zero-lift angle, CLmax, drag polar and aerodynamic centre from tunnel or flight data"),
 }

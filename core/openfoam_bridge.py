@@ -381,6 +381,10 @@ def write_case(model: GeometryModel, settings: CaseSettings, case_dir: Optional[
         OpenFOAMError: if the directory cannot be written.
     """
     cond, _ = validate_flow_conditions(settings.conditions)
+    if cond.fluid != "Air" and settings.compressible:
+        # the compressible case carries air's thermodynamics; other fluids run incompressible (with their ρ and ν)
+        log.warning("Compressible OpenFOAM runs are for air only; %s runs incompressible.", cond.fluid)
+        settings = replace(settings, compressible=False)
     info: GeometryInfo = model.info
     if case_dir is None:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")

@@ -202,6 +202,13 @@ def validate_flow_conditions(conditions: FlowConditions) -> tuple[FlowConditions
             result.warn(f"{limit.label} {raw:g} {limit.unit} is out of range; clamped to {safe:g} {limit.unit}.", key)
         values[attr] = safe
     safe_conditions = replace(conditions, **values)
+    try:
+        from core.fluids import get
+
+        get(safe_conditions.fluid)
+    except KeyError:
+        result.warn(f"Fluid {safe_conditions.fluid!r} is not in the library any more; using air.", "fluid")
+        safe_conditions = replace(safe_conditions, fluid="Air")
     mach = safe_conditions.mach
     if mach > 0.85:
         result.warn(f"Mach {mach:.2f}: transonic/supersonic effects are not modelled by the Instant Engine.", "velocity")

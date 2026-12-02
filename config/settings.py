@@ -492,6 +492,7 @@ class FlowConditions:
     altitude_m: float = PARAM_LIMITS["altitude"].default
     temperature_offset_k: float = PARAM_LIMITS["temp_offset"].default
     ground_h_over_b: float = 0.0          # 0: free flight; > 0: ground plane at h = this * span below the wing
+    fluid: str = "Air"                    # see core.fluids; liquids take 15 °C + the temperature offset
 
     def clamped(self) -> "FlowConditions":
         """Return a copy with every field clamped to its physically meaningful range."""
@@ -507,8 +508,12 @@ class FlowConditions:
 
     @property
     def atmosphere(self) -> AtmosphereState:
-        """ISA state at this altitude and temperature offset."""
-        return isa_atmosphere(self.altitude_m, self.temperature_offset_k)
+        """The fluid's state: ISA air at this altitude and temperature offset, or the chosen fluid (core.fluids)."""
+        if self.fluid == "Air":
+            return isa_atmosphere(self.altitude_m, self.temperature_offset_k)
+        from core.fluids import state
+
+        return state(self.fluid, self.altitude_m, self.temperature_offset_k)
 
     @property
     def mach(self) -> float:

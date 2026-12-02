@@ -112,7 +112,8 @@ def load_project(path: str | Path, scratch_dir: Path) -> tuple[GeometryModel, Pr
     geo = doc.get("geometry") or {}
     model = model.renamed(str(geo.get("name") or p.stem))
     cond_fields = {f.name for f in fields(FlowConditions)}
-    cond = FlowConditions(**{k: float(v) for k, v in (doc.get("conditions") or {}).items() if k in cond_fields})
+    cond = FlowConditions(**{k: (str(v) if k == "fluid" else float(v))
+                             for k, v in (doc.get("conditions") or {}).items() if k in cond_fields})
     polar = _polar_from_json(doc["polar"]) if doc.get("polar") else None
     state = ProjectState(conditions=cond, quality=str(doc.get("quality", "Medium")), engine=str(doc.get("engine", "instant")),
                          reference_mode=str(geo.get("reference_mode", "")), camera=doc.get("camera"), polar=polar,

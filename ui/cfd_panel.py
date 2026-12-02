@@ -14,6 +14,8 @@ workers and viewports.
 
 from __future__ import annotations
 
+import math
+
 import os
 from enum import Enum
 from typing import Optional, Sequence
@@ -520,6 +522,15 @@ class CFDPanel(QWidget):
         card = AccordionCard("Flow conditions")
         self.cards["flow"] = card
         self.sliders: dict[str, ParamSlider] = {}
+        from core.fluids import all_fluids
+
+        self.fluid = QComboBox()
+        self.fluid.addItems(list(all_fluids()))
+        self.fluid.setToolTip("The fluid flowing past the model. Liquids: 15 °C + the temperature offset; altitude "
+                              "sets the ambient pressure (cavitation)")
+        self.fluid.currentIndexChanged.connect(lambda _i: (self.conditions_changed.emit(self.conditions()),
+                                                           self.conditions_committed.emit(self.conditions())))
+        card.add(labeled_row("Fluid", self.fluid, "Air, water, oils, fuels, coolants and other gases (Tools ▸ Fluids)"))
         for key in ("velocity", "alpha", "beta", "altitude", "temp_offset", "ground_h"):
             s = ParamSlider(PARAM_LIMITS[key])
             s.valueChanged.connect(lambda _v: self.conditions_changed.emit(self.conditions()))
@@ -841,7 +852,16 @@ class CFDPanel(QWidget):
         t_c = atm.temperature_k - 273.15
         temp = f"{t_c:.1f} °C" if units.is_si("temperature") else f"{t_c * 1.8 + 32.0:.1f} °F"
         dens = units.fmt(atm.density, "density", 4 if units.is_si("density") else 6)
-        self.atmo_label.setText(f"ρ {dens} · T {temp} · Mach {cond.mach:.3f}")
+        text = f"ρ {dens} · T {temp} · Mach {cond.mach:.3f}"
+        if cond.fluid != "Air":
+            from core.fluids import cavitation_number
+
+            nu = atm.dynamic_viscosity / atm.density
+            text += f" · ν {nu:.3g} m²/s"
+            sigma = cavitation_number(cond.fluid, cond.velocity_ms, cond.altitude_m, cond.temperature_offset_k)
+            if math.isfinite(sigma):
+                text += f"\nCavitation number σ {sigma:.2f}: vapour forms where Cp < −{sigma:.2f}"
+        self.atmo_label.setText(text)
 
     def apply_units(self, _system: str = "") -> None:
         """Show the flow-condition sliders in the current unit system (values stay the same)."""
@@ -863,7 +883,8 @@ class CFDPanel(QWidget):
         return FlowConditions(velocity_ms=s["velocity"].value(), alpha_deg=s["alpha"].value(),
                               beta_deg=s["beta"].value(), altitude_m=s["altitude"].value(),
                               temperature_offset_k=s["temp_offset"].value(),
-                              ground_h_over_b=s["ground_h"].value())
+                              ground_h_over_b=s["ground_h"].value(),
+                              fluid=self.fluid.currentText() if hasattr(self, "fluid") else "Air")
 
     def set_conditions(self, cond: FlowConditions, commit: bool = True) -> None:
         """Move every flow slider to ``cond`` (e.g. from the run history); optionally trigger a re-solve."""
@@ -871,6 +892,11 @@ class CFDPanel(QWidget):
                            ("altitude", cond.altitude_m), ("temp_offset", cond.temperature_offset_k),
                            ("ground_h", getattr(cond, "ground_h_over_b", 0.0))):
             self.sliders[key].set_value(value)
+        k = self.fluid.findText(getattr(cond, "fluid", "Air"))
+        if k >= 0:
+            self.fluid.blockSignals(True)
+            self.fluid.setCurrentIndex(k)
+            self.fluid.blockSignals(False)
         self.conditions_changed.emit(self.conditions())
         if commit:
             self.conditions_committed.emit(self.conditions())
