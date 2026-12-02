@@ -25,6 +25,10 @@ Colour conventions are the same in every view:
 - **Speed:** the colour scale is centred on the freestream speed, so undisturbed air is the middle colour. Accelerated air is warm and slowed air (stagnation, wake) is cool.
 - **Pressure (Cp):** a diverging blue–white–red scale that is symmetric about Cp = 0. Blue is suction and red is high pressure.
 
+## What's new in 2.6
+
+- **Internal flow in the wind tunnel:** choose *External* or *Internal* in the left bar; click the inlet and outlet faces of your part (or use a built-in pipe, elbow, venturi, T-junction, centrifugal pump, turbocharger compressor or ducted fan), press Run, and watch the streamlines travel through it. Pumps, compressors and fans have an impeller zone you can switch on and off.
+
 ## What's new in 2.5
 
 - **Internal flow:** a pipe-system tool with a pump you can switch on and off (operating point, NPSH, start-up), flow through ducts, nozzles, valves and bends in the Live Flow Lab, and OpenFOAM internal flow through your own parts with an impeller zone.

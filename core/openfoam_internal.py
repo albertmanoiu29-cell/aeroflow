@@ -50,6 +50,8 @@ class InternalCase:
     n_procs: int = 1
     esi: bool = False
     rotor: Optional[RotorZone] = None
+    open_inlet: bool = False             # True: inlet open to a tank (total pressure 0), the machine sets the flow
+    outlet_pressure: float = 0.0         # Pa at the outlet above the inlet tank (the head the machine works against)
 
 
 @dataclass
@@ -60,6 +62,7 @@ class Ends:
     outlet_centre: np.ndarray
     inlet_area: float
     outlet_area: float
+    inlet_normal: np.ndarray = None      # outward unit normal of the inlet cap (the inflow is opposite)
 
 
 def find_ends(model: GeometryModel, axis: str = "x", tol: float = 0.01) -> Ends:
@@ -81,10 +84,29 @@ def find_ends(model: GeometryModel, axis: str = "x", tol: float = 0.01) -> Ends:
         raise ValueError(f"No flat inlet / outlet faces at the two ends of the {axis} axis: cap the open ends of the "
                          "part (the inlet at the low end, the outlet at the high end) or choose another axis.")
 
+    return ends_from_masks(model, inlet, outlet)
+
+
+def ends_from_masks(model: GeometryModel, inlet: np.ndarray, outlet: np.ndarray) -> Ends:
+    """Inlet and outlet from face masks (picked in the view, or a built-in geometry's caps). The model's face normals
+    must point out of the fluid (built-in and repaired models do)."""
+    inlet, outlet = np.asarray(inlet, bool), np.asarray(outlet, bool)
+    if not inlet.any() or not outlet.any():
+        raise ValueError("Pick the inlet and the outlet first (click a flat end face of the part for each).")
+    if (inlet & outlet).any():
+        raise ValueError("A face cannot be both inlet and outlet.")
+    v = np.asarray(model.vertices, float)
+    tri = v[np.asarray(model.faces)]
+    cen = tri.mean(axis=1)
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    area = 0.5 * np.linalg.norm(n, axis=1)
+
     def centre(m):
         return (cen[m] * area[m, None]).sum(axis=0) / area[m].sum()
 
-    return Ends(inlet, outlet, centre(inlet), centre(outlet), float(area[inlet].sum()), float(area[outlet].sum()))
+    n_in = n[inlet].sum(axis=0)
+    n_in /= max(np.linalg.norm(n_in), 1e-30)
+    return Ends(inlet, outlet, centre(inlet), centre(outlet), float(area[inlet].sum()), float(area[outlet].sum()), n_in)
 
 
 def _write_regions_stl(model: GeometryModel, ends: Ends, path: Path) -> None:
@@ -103,38 +125,39 @@ def _write_regions_stl(model: GeometryModel, ends: Ends, path: Path) -> None:
     path.write_text("\n".join(out) + "\n", encoding="ascii")
 
 
-def _inside_point(model: GeometryModel, ends: Ends, axis: str, step: float) -> np.ndarray:
-    k = AXES[axis]
+def _inside_point(model: GeometryModel, ends: Ends, step: float) -> np.ndarray:
+    """A point in the fluid just behind the inlet (inside the part, outside any blades)."""
+    inward = -np.asarray(ends.inlet_normal, float)
+    jitter = step * np.array([0.0123, 0.0217, 0.0331])           # off any symmetry plane
     try:
         import trimesh
 
         mesh = trimesh.Trimesh(np.asarray(model.vertices), np.asarray(model.faces), process=False)
         for mult in (3.0, 5.0, 8.0, 12.0, 20.0):
-            p = ends.inlet_centre.copy()
-            p[k] += mult * step
-            p += step * np.array([0.0123, 0.0217, 0.0331])        # off any symmetry plane
+            p = ends.inlet_centre + mult * step * inward + jitter
             if mesh.contains(p[None, :])[0]:
                 return p
-    except Exception:  # noqa: BLE001 - trimesh's inside test needs a watertight mesh; fall back to the guess
+    except Exception:  # noqa: BLE001 - the inside test needs a watertight mesh; fall back to the guess
         pass
-    p = ends.inlet_centre.copy()
-    p[k] += 3.0 * step
-    return p
+    return ends.inlet_centre + 3.0 * step * inward + jitter
 
 
-def _patch_entries(field: str, v: tuple, k_in: float, w_in: float, nu: float) -> str:
+def _patch_entries(field: str, v: tuple, k_in: float, w_in: float, nu: float, open_inlet: bool = False,
+                   p_out: float = 0.0) -> str:
     vec = ofb._vec(v)
     if field == "U":
-        inlet = f"type fixedValue; value uniform {vec};"
+        inlet = ("type pressureInletOutletVelocity; value uniform (0 0 0);" if open_inlet
+                 else f"type fixedValue; value uniform {vec};")
         outlet = "type inletOutlet; inletValue uniform (0 0 0); value uniform (0 0 0);"
-    elif field == "p":
-        inlet = "type zeroGradient;"
-        outlet = "type fixedValue; value uniform 0;"
+    elif field == "p":                   # kinematic pressure (p / ρ)
+        inlet = ("type totalPressure; p0 uniform 0; value uniform 0;" if open_inlet else "type zeroGradient;")
+        outlet = f"type fixedValue; value uniform {p_out:.9g};"
     elif field == "nut":
         inlet = outlet = "type calculated; value uniform 0;"
     else:
         val = {"k": k_in, "omega": w_in, "epsilon": 0.09 * k_in * w_in, "nuTilda": 3.0 * nu}[field]
-        inlet = f"type fixedValue; value uniform {val:.9g};"
+        inlet = (f"type inletOutlet; inletValue uniform {val:.9g}; value uniform {val:.9g};" if open_inlet
+                 else f"type fixedValue; value uniform {val:.9g};")
         outlet = f"type inletOutlet; inletValue uniform {val:.9g}; value uniform {val:.9g};"
     return f"    body_inlet\n    {{\n        {inlet}\n    }}\n    body_outlet\n    {{\n        {outlet}\n    }}\n"
 
@@ -217,10 +240,11 @@ def _rotor_files(rz: RotorZone) -> dict[str, str]:
     return {"constant/MRFProperties": mrf, "system/createZonesDict": zones, "system/topoSetDict": topo}
 
 
-def write_internal_case(model: GeometryModel, case: InternalCase, case_dir: Optional[Path] = None):
-    """Write the case; returns ``(layout, settings, ends)`` for :class:`core.openfoam_bridge.OpenFOAMRunner`."""
-    ends = find_ends(model, case.axis)
-    k = AXES[case.axis]
+def write_internal_case(model: GeometryModel, case: InternalCase, case_dir: Optional[Path] = None,
+                        ends: Optional[Ends] = None):
+    """Write the case (inlet / outlet from ``ends``, else the caps at the two ends of ``case.axis``); returns
+    ``(layout, settings, ends)`` for :class:`core.openfoam_bridge.OpenFOAMRunner`."""
+    ends = ends if ends is not None else find_ends(model, case.axis)
     cond = replace(case.conditions, alpha_deg=0.0, beta_deg=0.0)
     rotor_on = case.rotor is not None and case.rotor.on and case.rotor.rpm > 0
     settings = ofb.CaseSettings(conditions=cond, quality=case.quality, iterations=case.iterations,
@@ -234,9 +258,8 @@ def write_internal_case(model: GeometryModel, case: InternalCase, case_dir: Opti
     lo = np.asarray(info.bounds_min, float) - 2.5 * base
     hi = np.asarray(info.bounds_max, float) + 2.5 * base
     cells = np.maximum(np.ceil((hi - lo) / base).astype(int), 4)
-    loc = _inside_point(model, ends, case.axis, base)
-    v = [0.0, 0.0, 0.0]
-    v[k] = cond.velocity_ms
+    loc = _inside_point(model, ends, base)
+    v = [float(x) + 0.0 for x in -np.asarray(ends.inlet_normal) * cond.velocity_ms]   # inwards (+0.0: no "-0")
     atm = cond.atmosphere
     nu = atm.dynamic_viscosity / atm.density
     k_in = 1.5 * (0.05 * cond.velocity_ms) ** 2
@@ -262,12 +285,18 @@ def write_internal_case(model: GeometryModel, case: InternalCase, case_dir: Opti
         text = path.read_text(encoding="utf-8")
         if fname == "U":
             text = re.sub(r"internalField\s+uniform\s+\([^)]*\);", "internalField   uniform (0 0 0);", text)
-        text = text.replace('    "body.*"', _patch_entries(fname, tuple(v), k_in, w_in, nu) + '    "body.*"', 1)
+        text = text.replace('    "body.*"', _patch_entries(fname, tuple(v), k_in, w_in, nu, case.open_inlet,
+                                                         case.outlet_pressure / atm.density) + '    "body.*"', 1)
         path.write_text(text, encoding="utf-8")
     ctrl = (d / "system/controlDict").read_text(encoding="utf-8")
     ctrl = ctrl.replace('patches         ("body.*");', 'patches         ("body_walls");')
     ctrl = ctrl.replace("functions\n{\n", "functions\n{\n" + _functions(case), 1)
     (d / "system/controlDict").write_text(ctrl, encoding="utf-8")
+    if rotor_on or case.open_inlet:      # rotating machines: gentler SIMPLE relaxation (strong swirl, recirculation)
+        fv = (d / "system/fvSolution").read_text(encoding="utf-8")
+        fv = re.sub(r"(fields\s*\{\s*p\s+)[0-9.]+;", r"\g<1>0.2;", fv)
+        fv = re.sub(r'(\b(?:U|k|omega|epsilon|nuTilda|"\.\*")\s+)0\.7;', r"\g<1>0.5;", fv)
+        (d / "system/fvSolution").write_text(fv, encoding="utf-8")
     if rotor_on:
         for rel, text in _rotor_files(case.rotor).items():
             (d / rel).write_text(text, encoding="utf-8")
@@ -293,6 +322,9 @@ class InternalResult:
     loss_coefficient: float              # K = Δp_total / (½ ρ V_in²)
     reynolds: float
     yplus: tuple[float, float, float]    # min, max, mean on the walls (nan if not written)
+    pressure_rise: float = 0.0           # Pa, total pressure gained (a pump / fan / compressor; = −dp_total)
+    head: float = 0.0                    # m of the fluid
+    hydraulic_power: float = 0.0         # W = Q × pressure rise
 
 
 def _last_row(path: Path) -> list[float]:
@@ -329,8 +361,9 @@ def read_results(case_dir: Path, case: InternalCase, ends: Ends) -> InternalResu
                     yplus = (nums[0], nums[1], nums[2])
     except FileNotFoundError:
         pass
+    rise = -dpt
     return InternalResult(q, p_in, p_out, v_in, v_out, dps, dpt, dpt / max(0.5 * rho * v_in ** 2, 1e-12),
-                          rho * v_in * d_in / st.dynamic_viscosity, yplus)
+                          rho * v_in * d_in / st.dynamic_viscosity, yplus, rise, rise / (rho * 9.80665), q * rise)
 
 
 def first_cell_height(speed: float, length: float, nu: float, y_plus: float = 50.0) -> float:

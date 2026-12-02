@@ -344,6 +344,9 @@ class CFDPanel(QWidget):
     visuals_changed = Signal(object)             # VisualSettings
     sweep_requested = Signal(float, float, float)
     export_requested = Signal(str)               # screenshot | gif | csv | report
+    flow_type_changed = Signal(str)              # "external" | "internal"
+    internal_preset_requested = Signal(str)      # a core.internal_geometries.BUILT_IN name
+    ends_requested = Signal(str)                 # "inlet" | "outlet" (click a face) | "clear" | "x" / "y" / "z" (auto)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -352,6 +355,7 @@ class CFDPanel(QWidget):
         root.setContentsMargins(10, 10, 10, 10)
         root.setSpacing(10)
         self.cards: dict[str, AccordionCard] = {}
+        root.addWidget(self._flow_type_card())
         root.addWidget(self._geometry_card())
         root.addWidget(self._flow_card())
         root.addWidget(self._solver_card())
@@ -368,6 +372,142 @@ class CFDPanel(QWidget):
         self._visual_timer.timeout.connect(lambda: self.visuals_changed.emit(self.visual_settings()))
 
     # -- cards -------------------------------------------------------------------
+    def _flow_type_card(self) -> AccordionCard:
+        """External (around the shape) or internal (through it: pipes, pumps, turbochargers) flow."""
+        from core.internal_geometries import BUILT_IN
+        from ui.unit_spin import make_spin
+
+        card = AccordionCard("Flow type", expanded=True)
+        self.cards["flow_type"] = card
+        self.flow_type = QComboBox()
+        self.flow_type.addItem("External: flow around the shape", "external")
+        self.flow_type.addItem("Internal: flow through the shape (OpenFOAM)", "internal")
+        self.flow_type.currentIndexChanged.connect(self._flow_type_changed)
+        card.add(self.flow_type)
+        self.internal_box = QWidget()
+        lay = QVBoxLayout(self.internal_box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        self.internal_geometry = QComboBox()
+        self.internal_geometry.addItems(list(BUILT_IN))
+        self.internal_geometry.setToolTip("Ready-made parts to try internal flow: pipes, bends, a venturi, a T, a "
+                                          "centrifugal pump, a turbocharger compressor and a ducted fan")
+        b_load = button("Load", "primary", "play", "Load this part with its inlet, outlet, fluid and impeller")
+        b_load.clicked.connect(lambda: self.internal_preset_requested.emit(self.internal_geometry.currentText()))
+        row = QHBoxLayout()
+        row.addWidget(self.internal_geometry, 1)
+        row.addWidget(b_load)
+        lay.addLayout(row)
+        self.internal_note = QLabel("Or import your own part (Geometry, Import): a closed surface around the "
+                                    "fluid, with flat faces closing the inlet and the outlet.")
+        self.internal_note.setWordWrap(True)
+        self.internal_note.setProperty("role", "muted")
+        lay.addWidget(self.internal_note)
+        picks = QHBoxLayout()
+        for text, key, tip in (("Pick inlet", "inlet", "Then click the inlet face in the 3-D view (blue)"),
+                               ("Pick outlet", "outlet", "Then click an outlet face (red); click again to add more"),
+                               ("Clear", "clear", "Forget the inlet and outlets")):
+            b = button(text, "ghost", "", tip)
+            b.clicked.connect(lambda _c=False, k=key: self.ends_requested.emit(k))
+            picks.addWidget(b)
+        lay.addLayout(picks)
+        auto = QHBoxLayout()
+        self.ends_axis = QComboBox()
+        self.ends_axis.addItems(["x", "y", "z"])
+        b_auto = button("Auto: ends of axis", "ghost", "", "Inlet = the flat face at the low end of this axis, "
+                        "outlet = the one at the high end")
+        b_auto.clicked.connect(lambda: self.ends_requested.emit(self.ends_axis.currentText()))
+        auto.addWidget(b_auto, 1)
+        auto.addWidget(self.ends_axis)
+        lay.addLayout(auto)
+        self.ends_label = QLabel("Inlet and outlet: not set")
+        self.ends_label.setWordWrap(True)
+        self.ends_label.setFont(mono_font(11))
+        lay.addWidget(self.ends_label)
+        self.rotor_box = QCheckBox("Impeller / fan zone")
+        self.rotor_box.setToolTip("A rotating zone (MRF) around the impeller: the blades inside it turn")
+        self.rotor_on = QCheckBox("Running")
+        self.rotor_on.setChecked(True)
+        self.rotor_on.setToolTip("Switch the impeller off to see the flow without it")
+        rr = QHBoxLayout()
+        rr.addWidget(self.rotor_box)
+        rr.addWidget(self.rotor_on)
+        lay.addLayout(rr)
+        self.rotor_form = QWidget()
+        g = QGridLayout(self.rotor_form)
+        g.setContentsMargins(0, 0, 0, 0)
+        self.rotor_rpm = make_spin(0, 200000, 1450, 0, "rpm", 100)
+        self.rotor_cx, self.rotor_cy, self.rotor_cz = (make_spin(-100, 100, 0.0, 4, "m", 0.005) for _ in range(3))
+        self.rotor_axis = QComboBox()
+        self.rotor_axis.addItems(["x", "y", "z"])
+        self.rotor_r = make_spin(0.0005, 10, 0.05, 4, "m", 0.005, "Radius of the zone (encloses the blades)")
+        self.rotor_len = make_spin(0.0005, 10, 0.03, 4, "m", 0.005, "Axial length of the zone")
+        for i, (label, w) in enumerate((("Speed", self.rotor_rpm), ("Centre x", self.rotor_cx), ("Centre y", self.rotor_cy),
+                                        ("Centre z", self.rotor_cz), ("Axis", self.rotor_axis), ("Radius", self.rotor_r),
+                                        ("Length", self.rotor_len))):
+            g.addWidget(QLabel(label), i, 0)
+            g.addWidget(w, i, 1)
+        self.open_inlet = QCheckBox("Open inlet: the impeller sets the flow")
+        self.open_inlet.setToolTip("The inlet draws from a tank at rest and the machine decides how much flows "
+                                   "(off: the inlet speed above is imposed)")
+        self.outlet_dp = make_spin(-1e7, 1e8, 0.0, 1, "Pa", 1000, "Outlet pressure above the inlet tank (the head "
+                                   "the machine works against)")
+        g.addWidget(self.open_inlet, 7, 0, 1, 2)
+        g.addWidget(QLabel("Outlet pressure"), 8, 0)
+        g.addWidget(self.outlet_dp, 8, 1)
+        lay.addWidget(self.rotor_form)
+        self.rotor_box.toggled.connect(lambda on: (self.rotor_form.setVisible(on), self.rotor_on.setEnabled(on)))
+        self.rotor_form.setVisible(False)
+        self.rotor_on.setEnabled(False)
+        self.internal_result = QLabel("")
+        self.internal_result.setWordWrap(True)
+        self.internal_result.setFont(mono_font(11))
+        lay.addWidget(self.internal_result)
+        card.add(self.internal_box)
+        self.internal_box.setVisible(False)
+        return card
+
+    def _flow_type_changed(self, _i: int) -> None:
+        internal = self.flow_type.currentData() == "internal"
+        self.internal_box.setVisible(internal)
+        c = self.cards.get("polar")
+        if c is not None:
+            c.setVisible(not internal)                # polars belong to external flow
+        self.flow_type_changed.emit("internal" if internal else "external")
+
+    @property
+    def internal_mode(self) -> bool:
+        return self.flow_type.currentData() == "internal"
+
+    def set_rotor(self, rotor: Optional[dict]) -> None:
+        """Fill the impeller-zone fields (a built-in machine) or switch the zone off (None)."""
+        self.rotor_box.setChecked(rotor is not None)
+        if rotor is None:
+            return
+        self.rotor_rpm.setValue(float(rotor["rpm"]))
+        for w, v in zip((self.rotor_cx, self.rotor_cy, self.rotor_cz), rotor["centre"]):
+            w.setValue(float(v))
+        self.rotor_axis.setCurrentIndex(max(range(3), key=lambda i: abs(rotor["axis"][i])))
+        self.rotor_r.setValue(float(rotor["radius"]))
+        self.rotor_len.setValue(float(rotor["length"]))
+        self.rotor_on.setChecked(True)
+        self.open_inlet.setChecked(True)
+        self.outlet_dp.setValue(0.0)
+
+    def machine_drive(self) -> tuple[bool, float]:
+        """(open inlet, outlet pressure in Pa): only with an impeller zone."""
+        on = self.rotor_box.isChecked() and self.open_inlet.isChecked()
+        return on, (self.outlet_dp.value() if on else 0.0)
+
+    def rotor_zone(self):
+        from core.openfoam_internal import RotorZone
+
+        if not self.rotor_box.isChecked():
+            return None
+        ax = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}[self.rotor_axis.currentText()]
+        return RotorZone((self.rotor_cx.value(), self.rotor_cy.value(), self.rotor_cz.value()), ax,
+                         self.rotor_r.value(), self.rotor_len.value(), self.rotor_rpm.value(), self.rotor_on.isChecked())
+
     def _geometry_card(self) -> AccordionCard:
         card = AccordionCard("Geometry", expanded=True)
         self.cards["geometry"] = card

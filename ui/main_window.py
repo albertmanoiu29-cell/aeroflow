@@ -611,8 +611,6 @@ class MainWindow(QMainWindow):
         a(m_sim, "Use OpenFOAM", lambda: self._set_engine(SolverEngine.OPENFOAM))
         a(m_sim, "OpenFOAM setup guide…", self._show_setup_dialog)
         a(m_sim, "Re-detect OpenFOAM", self.detect_openfoam)
-        a(m_sim, "Internal flow (OpenFOAM: pipes, housings, pumps)…", self.open_internal_flow, "",
-          "Flow through a part from its inlet to its outlet, with an impeller zone you can switch on and off")
         a(m_sim, "Run on another computer (SSH)…", self.open_remote, "",
           "Send an OpenFOAM case to a workstation or server, run it there and fetch the results")
         m_sim.addSeparator()
@@ -743,6 +741,10 @@ class MainWindow(QMainWindow):
         p.probe_mode_changed.connect(self.cfd_view.set_probe_mode)
         p.clear_seeds_requested.connect(self.cfd_view.clear_user_seeds)
         self.cfd_view.probe_line_ready.connect(self._show_line_probe)
+        self.cfd_view.face_picked.connect(self._face_picked)
+        p.flow_type_changed.connect(self._on_flow_type)
+        p.internal_preset_requested.connect(self._load_internal)
+        p.ends_requested.connect(self._ends_request)
         self.cfd_view.slice_position_changed.connect(p.show_slice_position)
         p.sweep_requested.connect(self.run_sweep)
         p.export_requested.connect(self._on_export)
@@ -1300,8 +1302,16 @@ class MainWindow(QMainWindow):
         if model is not None:
             self.cfd_panel.set_reference_mode(model.reference_mode)
             self.setWindowTitle(f"{model.name} — {APP_NAME}")
-            if auto_solve and self.engine == SolverEngine.INSTANT:
+            if auto_solve and self.engine == SolverEngine.INSTANT and not self.cfd_panel.internal_mode:
                 self.run_simulation()
+        if not getattr(self, "_keep_ends", False):          # a new part: its inlet and outlet are not known yet
+            self._ends = {"inlet": None, "outlet": None}
+            self.cfd_view.clear_internal()
+            self._show_ends()
+            self.cfd_panel.set_rotor(None)                  # no impeller zone unless the part brings one
+            self.cfd_panel.internal_note.setText("Your own part: pick its inlet and outlet faces (or Auto), and add "
+                                                 "an impeller zone if it has a rotor.")
+            self.cfd_panel.internal_result.setText("")
 
     def _update_geometry_info(self, model: Optional[GeometryModel]) -> None:
         self.geo_table.setRowCount(0)
@@ -1377,6 +1387,10 @@ class MainWindow(QMainWindow):
             return
         cond = self.cfd_panel.conditions()
         quality = self.cfd_panel.quality_value()
+        if self.cfd_panel.internal_mode:                    # flow through the part: OpenFOAM, started explicitly
+            if not live:
+                self._run_internal(model, cond, quality)
+            return
         if self.engine == SolverEngine.OPENFOAM:
             if live:
                 return
@@ -1844,6 +1858,10 @@ class MainWindow(QMainWindow):
         """Abort the running solve / sweep / import (and kill OpenFOAM if running)."""
         n = self.tasks.cancel(_ABORTABLE)
         self._resolve_pending = False
+        runner = getattr(self, "_internal_runner", None)
+        if runner is not None:
+            runner.abort()
+            n += 1
         if n:
             log.warning("Abort requested (%d task%s).", n, "" if n == 1 else "s")
             self._status("Aborting…")
@@ -2446,10 +2464,224 @@ class MainWindow(QMainWindow):
 
         return open_extra(self, key)
 
-    def open_internal_flow(self) -> Any:
-        from ui.internal_flow_dialog import InternalFlowDialog
+    # -- internal flow (left bar: Flow type ▸ Internal) -------------------------------------------------
+    def _on_flow_type(self, kind: str) -> None:
+        if kind == "internal":
+            self._status("Internal flow: load a part (or import yours), set the inlet and outlet, then Run "
+                         "(OpenFOAM).")
+        else:
+            self.cfd_view.clear_internal()
 
-        return self._show_tool("internal", InternalFlowDialog)
+    def _show_ends(self) -> None:
+        import numpy as np
+
+        model = self.geometry_mgr.model
+        ends = getattr(self, "_ends", {"inlet": None, "outlet": None})
+        self.cfd_view.show_ends(model, ends["inlet"], ends["outlet"])
+        if model is None or ends["inlet"] is None and ends["outlet"] is None:
+            self.cfd_panel.ends_label.setText("Inlet and outlet: not set")
+            return
+        tri = np.asarray(model.vertices)[np.asarray(model.faces)]
+        area = 0.5 * np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1)
+
+        def a(mask):
+            return f"{float(area[mask].sum()) * 1e4:.2f} cm²" if mask is not None and mask.any() else "not set"
+
+        self.cfd_panel.ends_label.setText(f"Inlet (blue)  {a(ends['inlet'])}\nOutlet (red)  {a(ends['outlet'])}")
+
+    def _load_internal(self, name: str) -> None:
+        from dataclasses import replace as dc_replace
+
+        from core import internal_geometries as ig
+
+        self._status(f"Building {name}…")
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            g = ig.build(name)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if self.mode != AppMode.CFD:
+            self._set_mode(AppMode.CFD)
+        self._keep_ends = True
+        try:
+            self.geometry_mgr.set_model(g.model)
+            self._model_changed(reset_camera=True)
+        finally:
+            self._keep_ends = False
+        self._ends = {"inlet": g.inlet, "outlet": g.outlet}
+        self.cfd_view.clear_internal()
+        self._show_ends()
+        c = self.cfd_panel.conditions()
+        self.cfd_panel.set_conditions(dc_replace(c, fluid=g.fluid, velocity_ms=g.speed), commit=False)
+        self.cfd_panel.set_rotor(g.rotor)
+        self.cfd_panel.internal_note.setText(g.note)
+        self.notify(f"{g.model.name}: inlet blue, outlet red. Press Run to solve the flow through it (OpenFOAM).")
+
+    def _ends_request(self, what: str) -> None:
+        model = self.geometry_mgr.model
+        if model is None:
+            self._status("Load or import a part first.")
+            return
+        if what == "clear":
+            self._ends = {"inlet": None, "outlet": None}
+            self._show_ends()
+            return
+        if what in ("x", "y", "z"):
+            from core.openfoam_internal import find_ends
+
+            try:
+                e = find_ends(model, what)
+            except ValueError as exc:
+                self._status(str(exc))
+                return
+            self._ends = {"inlet": e.inlet, "outlet": e.outlet}
+            self._show_ends()
+            return
+        self._picking = what
+        if self.mode != AppMode.CFD:
+            self._set_mode(AppMode.CFD)
+        self.cfd_view.set_probe_mode("face")
+        self._status(f"Click the {what} face of the part in the 3-D view.")
+
+    def _face_picked(self, point) -> None:
+        from core import internal_geometries as ig
+
+        model = self.geometry_mgr.model
+        what = getattr(self, "_picking", None)
+        if model is None or what not in ("inlet", "outlet"):
+            return
+        mask = ig.flat_region(model, ig.nearest_face(model, point))
+        ends = getattr(self, "_ends", {"inlet": None, "outlet": None})
+        other = "outlet" if what == "inlet" else "inlet"
+        if ends[other] is not None:
+            ends[other] = ends[other] & ~mask
+        if what == "outlet" and ends["outlet"] is not None:
+            ends["outlet"] = ends["outlet"] | mask          # several outlets (a T, a manifold)
+        else:
+            ends[what] = mask
+        self._ends = ends
+        self._picking = None
+        self._show_ends()
+
+    def _run_internal(self, model, cond, quality) -> None:
+        import threading
+
+        from core import openfoam_bridge as ofb
+        from core import openfoam_internal as oi
+
+        ends = getattr(self, "_ends", {"inlet": None, "outlet": None})
+        try:
+            e = oi.ends_from_masks(model, ends["inlet"] if ends["inlet"] is not None else [False],
+                                   ends["outlet"] if ends["outlet"] is not None else [False])
+        except ValueError as exc:
+            self._status(str(exc))
+            return
+        if getattr(self, "_internal_runner", None) is not None:
+            self._status("An internal-flow run is going on — abort it (Esc) first.")
+            return
+        env = self.of_env
+        if env is None or not env.available:
+            self._error("OpenFOAM needed", "Internal flow is solved with OpenFOAM, which was not found. See "
+                        "Simulation ▸ OpenFOAM setup guide.")
+            return
+        p = self.cfd_panel
+        open_inlet, p_out = p.machine_drive()
+        case = oi.InternalCase(cond, "x", quality, p.openfoam_iterations(), p.openfoam_layers() or 3,
+                               p.openfoam_turbulence(), p.openfoam_procs(), bool(env.is_esi), p.rotor_zone(),
+                               open_inlet, p_out)
+        p.set_busy(True)
+        p.internal_result.setText("Meshing and solving with OpenFOAM… (minutes; Esc aborts)")
+        bridge = getattr(self, "_internal_bridge", None)
+        if bridge is None:
+            from PySide6.QtCore import QObject
+            from PySide6.QtCore import Signal as _Signal
+
+            class _B(QObject):
+                done = _Signal(object, str)
+                line = _Signal(str)
+
+            bridge = _B(self)
+            bridge.done.connect(self._internal_done)
+            bridge.line.connect(lambda t: log.info("%s", t))
+            self._internal_bridge = bridge
+
+        def work() -> None:
+            try:
+                layout, settings, ends_ = oi.write_internal_case(model, case, ends=e)
+                bridge.line.emit(f"Internal flow case: {layout.case_dir}")
+                self._internal_runner = ofb.OpenFOAMRunner(env, on_log=bridge.line.emit)
+                self._internal_runner.run(layout, settings)
+                res = oi.read_results(layout.case_dir, case, ends_)
+                bridge.done.emit((res, layout.case_dir, ends_, case, model), "")
+            except Exception as exc:  # noqa: BLE001 - reported in the window
+                bridge.done.emit(None, str(exc))
+
+        threading.Thread(target=work, name="internal-flow", daemon=True).start()
+
+    def _internal_done(self, payload, error: str) -> None:
+        import numpy as np
+        import pyvista as pv
+
+        from core import openfoam_bridge as ofb
+        from core import openfoam_internal as oi
+
+        self._internal_runner = None
+        p = self.cfd_panel
+        p.set_busy(False)
+        if payload is None:
+            p.internal_result.setText(f"⚠ {error}")
+            self._error("Internal flow failed", error, modal=False)
+            return
+        r, case_dir, ends, case, model = payload
+        st = case.conditions.atmosphere
+        if case.open_inlet:                                 # a machine: what it delivers
+            text = (f"Flow rate   {r.flow_rate * 1e3:9.3f} L/s\nPressure rise {r.pressure_rise / 1e3:7.2f} kPa "
+                    f"(head {r.head:.2f} m)\nHydraulic power {r.hydraulic_power / 1e3:5.2f} kW\n"
+                    f"Inlet speed {r.v_in:9.3f} m/s")
+        else:
+            text = (f"Flow rate   {r.flow_rate * 1e3:9.3f} L/s\nΔp          {r.dp_static:9.1f} Pa static, "
+                    f"{r.dp_total:.1f} Pa total\nLoss K      {r.loss_coefficient:9.3f}\nRe (inlet)  {r.reynolds:9.3g}")
+        ymin, ymax, ymean = r.yplus
+        if np.isfinite(ymean):
+            text += f"\ny+          {ymin:.1f} … {ymax:.1f}"
+            if not 30.0 <= ymean <= 300.0:
+                h = oi.first_cell_height(r.v_in, max(np.ptp(np.asarray(model.vertices), axis=0).max(), 1e-6),
+                                         st.dynamic_viscosity / st.density)
+                text += f"\n⚠ y+ wants 30-300: first cell ≈ {h * 1e3:.3g} mm"
+        if case.rotor is not None and case.rotor.on:
+            text += f"\nImpeller {case.rotor.rpm:.0f} rpm"
+        p.internal_result.setText(text)
+        path = ofb.find_vtk_output(case_dir)
+        if path is None:
+            self._status("The run finished but wrote no VTK output for the 3-D view.")
+            return
+        mesh = pv.read(str(path))
+        mesh = mesh.combine() if isinstance(mesh, pv.MultiBlock) else mesh
+        if "U" not in mesh.point_data:
+            mesh = mesh.cell_data_to_point_data()
+        n_in = np.asarray(ends.inlet_normal, float)
+        pts = np.asarray(mesh.points)
+        rel = pts - ends.inlet_centre
+        depth = -(rel @ n_in)                                 # distance into the part from the inlet plane
+        radial = np.linalg.norm(rel + depth[:, None] * n_in, axis=1)
+        r_in = np.sqrt(ends.inlet_area / np.pi)
+        near = pts[(depth > 0) & (depth < 0.15 * r_in + 1e-9 + 0.05 * r_in) & (radial < 0.95 * r_in)]
+        if len(near) < 20:
+            near = pts[(depth > 0) & (radial < r_in)][:2000]
+        rng = np.random.default_rng(1)
+        seeds = near[rng.choice(len(near), size=min(150, len(near)), replace=False)] if len(near) else near
+        lines = None
+        if len(seeds):
+            lines = mesh.streamlines_from_source(pv.PolyData(seeds), vectors="U", integration_direction="forward",
+                                                 max_steps=20000, initial_step_length=0.2, step_unit="cl")
+        self.cfd_view.show_internal_result(mesh, lines, case.conditions.velocity_ms, tuple(-n_in))
+        self.cfd_view.hud.show_internal(r.flow_rate * 1e3, r.dp_total, r.loss_coefficient if not case.open_inlet
+                                        else float("nan"), r.v_in, r.v_out, r.reynolds,
+                                        f"OpenFOAM internal flow · {case.conditions.fluid}"
+                                        + (f" · impeller {case.rotor.rpm:.0f} rpm" if case.rotor and case.rotor.on else ""))
+        what = (f"head {r.head:.2f} m" if case.open_inlet else f"Δp {r.dp_total:.0f} Pa")
+        self.notify(f"Internal flow: {r.flow_rate * 1e3:.3f} L/s, {what}. Simulation ▸ Streamline replay plays the "
+                    "flow from the inlet.", "success")
 
     def open_pipes(self) -> Any:
         from ui.pipe_dialog import PipeSystemDialog

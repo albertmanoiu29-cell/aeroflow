@@ -324,8 +324,24 @@ class KpiHud(QFrame):
         grid.addWidget(self.engine, 2, 0, 1, 3)
         self.adjustSize()
 
+    def show_internal(self, flow_ls: float, dp_pa: float, k_loss: float, v_in: float, v_out: float, re: float,
+                      text: str) -> None:
+        """Internal-flow results in the same cards (captions change until the next external result)."""
+        for key, cap, val in (("cl", "FLOW  L/s", f"{flow_ls:.3g}"), ("cd", "Δp  Pa", _eng(dp_pa)),
+                              ("ld", "LOSS  K", f"{k_loss:.3g}" if math.isfinite(k_loss) else "—"), ("lift", "V IN  m/s", f"{v_in:.3g}"),
+                              ("drag", "V OUT  m/s", f"{v_out:.3g}"), ("re", "REYNOLDS", _eng(re))):
+            self.cards[key].set_caption(cap)
+            self.cards[key].set_value(val)
+        self.engine.setText(text)
+        self.adjustSize()
+
+    def _external_captions(self) -> None:
+        for key, cap in self.CAPTIONS:
+            self.cards[key].set_caption(cap)
+
     def update_kpis(self, kpis: Optional[AeroKPIs], engine: str = "") -> None:
         """Show the KPIs of a result (``None`` clears the panel)."""
+        self._external_captions()
         if kpis is None:
             for c in self.cards.values():
                 c.set_value("—")
@@ -1103,6 +1119,7 @@ class CFDViewport(QWidget):
 
     # -- probes -----------------------------------------------------------------
     probe_line_ready = Signal(object)          # dict: distance + field arrays along a probe line
+    face_picked = Signal(object)               # a clicked point on the model (internal flow: inlet / outlet)
 
     def set_probe_mode(self, mode: str) -> None:
         """``"off"``, ``"point"`` (click: local flow readout) or ``"line"`` (two clicks: plot along a line)."""
@@ -1115,7 +1132,7 @@ class CFDViewport(QWidget):
         for name in (ACTOR_PROBE, ACTOR_PROBE_B, ACTOR_PROBE_LINE):
             self._remove(name)
         self.probe_label.hide()
-        if mode in ("point", "line", "seed", "note"):
+        if mode in ("point", "line", "seed", "note", "face"):
             try:
                 self.plotter.enable_point_picking(callback=self._on_pick, left_clicking=True, picker="cell",
                                                   show_message=False, show_point=False,
@@ -1128,7 +1145,9 @@ class CFDViewport(QWidget):
                                       "point": "Probe: click on the slice, a streamline or the model.",
                                       "line": "Line probe: click the start point, then the end point.",
                                       "seed": "Seed: click on the slice or the model to release streamlines "
-                                              "from that spot."}[mode])
+                                              "from that spot.",
+                                      "face": "Click a flat end face of the part (the whole flat face is "
+                                              "selected)."}[mode])
         self.plotter.render()
 
     def _sample(self, points: np.ndarray) -> dict[str, np.ndarray]:
@@ -1181,6 +1200,10 @@ class CFDViewport(QWidget):
         self.notes_changed.emit()
 
     def _on_pick(self, point: Any, *_args: Any) -> None:
+        if self._probe_mode == "face" and point is not None:
+            self.set_probe_mode("off")
+            self.face_picked.emit(np.asarray(point, dtype=float).reshape(3))
+            return
         if self._probe_mode == "note" and point is not None:
             from PySide6.QtWidgets import QInputDialog
 
@@ -1687,13 +1710,19 @@ class CFDViewport(QWidget):
         streamlines and particles meanwhile)."""
         from visualization.replay import StreamlineReplay
 
-        if self._lines is None or self._lines.n_points == 0 or self._result is None:
+        if self._lines is None or self._lines.n_points == 0:
             return False
+        ref = getattr(self, "_internal_ref", None)            # internal results: (inlet speed, inflow direction)
+        if ref is None and self._result is None:
+            return False
+        v_ref, direction, vectors = ref if ref is not None else (
+            self._result.field.freestream_ms, self._result.conditions.freestream_direction(), "velocity")
         try:
-            rp = StreamlineReplay(self.plotter, self._lines, self._result.field.freestream_ms,
-                                  self._result.conditions.freestream_direction(), color_by, SEQUENTIAL_CMAP,
-                                  bar_args=self._bar_args("Speed V/V∞" if color_by != "deflection" else
-                                                          "Flow deflection (°)", 1))
+            rp = StreamlineReplay(self.plotter, self._lines, v_ref, direction, color_by, SEQUENTIAL_CMAP,
+                                  vectors=vectors,
+                                  bar_args=self._bar_args("Speed V/V inlet" if ref is not None and color_by != "deflection"
+                                                          else ("Speed V/V∞" if color_by != "deflection" else
+                                                                "Flow deflection (°)"), 1))
         except ValueError:
             return False
         self._replay = {"rp": rp, "T": rp.T}
@@ -1706,6 +1735,61 @@ class CFDViewport(QWidget):
 
     def _replay_frame(self, tau: float) -> None:
         self._replay["rp"].frame(tau)
+
+    # -- internal flow: inlet / outlet marking and the results inside the part ---------------------------------
+    def show_ends(self, model: Optional[GeometryModel], inlet: Optional[np.ndarray], outlet: Optional[np.ndarray]) -> None:
+        """Colour the inlet faces blue and the outlet faces red (nothing for None / empty masks)."""
+        for name in ("ends_inlet", "ends_outlet"):
+            self._remove(name)
+        if model is not None:
+            size = float(np.linalg.norm(np.asarray(model.info.bounds_max) - np.asarray(model.info.bounds_min)))
+            for name, mask, color in (("ends_inlet", inlet, "#3B82F6"), ("ends_outlet", outlet, "#EF4444")):
+                if mask is None or not np.any(mask):
+                    continue
+                faces = np.asarray(model.faces)[np.asarray(mask, bool)]
+                tri = np.asarray(model.vertices)[faces]
+                nrm = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+                nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-30)
+                pts = (tri + 2e-3 * size * nrm[:, None, :]).reshape(-1, 3)       # just off the wall: no z-fighting
+                cells = np.column_stack([np.full(len(faces), 3), np.arange(3 * len(faces)).reshape(-1, 3)]).ravel()
+                self.plotter.add_mesh(pv.PolyData(pts, cells), name=name, color=color, lighting=False,
+                                      pickable=False, reset_camera=False)
+        self.plotter.render()
+
+    def show_internal_result(self, mesh: pv.DataSet, lines: Optional[pv.PolyData], v_ref: float,
+                             inflow: tuple[float, float, float]) -> None:
+        """An internal OpenFOAM result: the part see-through, streamlines from the inlet coloured by speed (the
+        replay works on them too)."""
+        self.stop_replay()
+        self._stop_animation()
+        for name in (ACTOR_STREAMLINES, ACTOR_PARTICLES, ACTOR_SLICE, ACTOR_GLYPHS, ACTOR_ISO, ACTOR_VOLUME, ACTOR_OIL,
+                     ACTOR_SEEDS, ACTOR_USER_LINES) + ACTOR_SLICES_3:
+            self._remove(name)
+        geo = self.plotter.actors.get(ACTOR_GEOMETRY)
+        if geo is not None:
+            geo.GetProperty().SetOpacity(0.18)
+        self._lines = lines
+        self._internal_ref = (max(v_ref, 1e-9), inflow, "U")
+        if lines is not None and lines.n_points:
+            sp = np.linalg.norm(np.asarray(lines.point_data["U"]), axis=1) / max(v_ref, 1e-9)
+            lines.point_data["V/V inlet"] = sp.astype(np.float32)
+            b = mesh.bounds
+            size = math.sqrt((b[1] - b[0]) ** 2 + (b[3] - b[2]) ** 2 + (b[5] - b[4]) ** 2)
+            try:
+                tubes = lines.tube(radius=0.0025 * size, n_sides=10, capping=False)
+            except Exception:  # noqa: BLE001
+                tubes = lines
+            lo, hi = (float(np.percentile(sp, q)) for q in (1.0, 99.5))
+            self.plotter.add_mesh(tubes, name=ACTOR_STREAMLINES, scalars="V/V inlet", cmap=SEQUENTIAL_CMAP,
+                                  clim=(lo, max(hi, lo + 0.05)), scalar_bar_args=self._bar_args("Speed V/V inlet", 1),
+                                  reset_camera=False)
+        self.plotter.render()
+
+    def clear_internal(self) -> None:
+        self._internal_ref = None
+        geo = self.plotter.actors.get(ACTOR_GEOMETRY)
+        if geo is not None:
+            geo.GetProperty().SetOpacity(1.0)
 
     def start_replay(self, seconds: float = 8.0, color_by: str = "speed", loop: bool = True) -> bool:
         """Play the streamlines growing from the seeds through the flow (``seconds`` of wall time for the longest
@@ -1747,8 +1831,9 @@ class CFDViewport(QWidget):
                 if actor is not None:
                     actor.SetVisibility(True)
             self._replay = None
-            self._build_streamlines()                       # brings the streamlines' legend back
-            self._build_particles()
+            if getattr(self, "_internal_ref", None) is None:
+                self._build_streamlines()                   # brings the streamlines' legend back
+                self._build_particles()
             self._replay = None
             self.plotter.render()
 

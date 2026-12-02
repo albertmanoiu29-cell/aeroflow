@@ -3,6 +3,14 @@
 All notable changes to AeroFlow Studio. Versions follow [semantic versioning](https://semver.org/);
 download releases from the [Releases page](https://github.com/albertmanoiu29-cell/aeroflow/releases).
 
+## [2.6.0] - 2026-12-03
+
+### Internal flow in the wind tunnel
+- **Flow type** at the top of the left bar: *External* (around the shape, as before) or *Internal* (through it). Internal flow is solved with OpenFOAM from the normal Run button, and the result shows in the main 3-D view: the part see-through, streamlines entering at the inlet, the streamline replay, and flow rate, pressure drop, loss coefficient and Reynolds number in the readout.
+- **Click to set the inlet and outlets:** *Pick inlet* / *Pick outlet*, then click a face in the 3-D view; the whole flat face is selected (blue inlet, red outlets; several outlets allowed). *Auto: ends of axis* finds them for straight parts.
+- **Built-in parts to try:** straight pipe, 90° elbow, 180° return bend, venturi meter, sudden expansion, T-junction (two outlets), **centrifugal pump with a six-blade impeller**, **turbocharger compressor with a ten-blade wheel** and an **axial fan in a duct**, each with its inlet, outlet, fluid and speed set. The machines come with their rotating impeller zone, which you can switch off.
+- The separate *Internal flow* window is gone: everything is in the left bar.
+
 ## [2.5.1] - 2026-12-02
 
 ### Fixed

@@ -197,3 +197,48 @@ def test_replay_reveals_segments_in_order() -> None:
     assert rp.poly.n_lines == 2 and rp.heads.n_verts == 2           # first segment of each line, two fronts drawn
     rp.frame(5.0, render=False)
     assert rp.poly.n_lines == 3
+
+
+# -- 2.6: built-in internal geometries, picking, inlets in any direction -------------------------------------------
+def test_internal_geometries_are_closed_with_caps() -> None:
+    import trimesh
+
+    from core import internal_geometries as ig
+
+    for name in ("Straight pipe", "90° pipe elbow", "T-junction (two outlets)", "Centrifugal pump (with impeller)",
+                 "Axial fan in a duct"):
+        g = ig.build(name)
+        bodies = trimesh.Trimesh(g.model.vertices, g.model.faces, process=False).split(only_watertight=False)
+        assert all(b.is_watertight for b in bodies), name
+        assert g.inlet.any() and g.outlet.any() and not (g.inlet & g.outlet).any(), name
+        assert (g.rotor is not None) == ("pump" in name or "fan" in name), name
+    pump = ig.build("Centrifugal pump (with impeller)")
+    assert len(trimesh.Trimesh(pump.model.vertices, pump.model.faces, process=False).split(only_watertight=False)) == 7
+
+
+def test_click_selects_the_whole_flat_face() -> None:
+    from core import internal_geometries as ig
+    from core import openfoam_internal as oi
+
+    g = ig.build("90° pipe elbow")
+    c = g.model.vertices[g.model.faces[g.outlet]].mean(axis=(0, 1))
+    picked = ig.flat_region(g.model, ig.nearest_face(g.model, c + np.array([0.004, 0.0, 0.003])))
+    assert (picked == g.outlet).all()
+    e = oi.ends_from_masks(g.model, g.inlet, g.outlet)
+    assert e.inlet_normal == pytest.approx([-1.0, 0.0, 0.0], abs=1e-6)          # outward at the inlet: flow is +x
+    with pytest.raises(ValueError):
+        oi.ends_from_masks(g.model, g.inlet, g.inlet)
+
+
+def test_internal_case_inflow_follows_the_inlet(tmp_path: Path) -> None:
+    from config.settings import FlowConditions, GridQuality
+    from core import internal_geometries as ig
+    from core import openfoam_internal as oi
+
+    g = ig.build("90° pipe elbow")
+    # flow entering through the elbow's other end: the inflow turns with the picked inlet
+    e = oi.ends_from_masks(g.model, g.outlet, g.inlet)
+    layout, _s, _e = oi.write_internal_case(g.model, oi.InternalCase(FlowConditions(velocity_ms=2.0, fluid="Water"),
+                                                                     quality=GridQuality.COARSE), tmp_path / "c", ends=e)
+    assert layout.freestream == pytest.approx((0.0, -2.0, 0.0), abs=1e-6)
+    assert "value uniform (0 -2 0)" in (layout.case_dir / "0/U").read_text()
