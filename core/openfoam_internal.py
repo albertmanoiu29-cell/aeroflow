@@ -27,6 +27,8 @@ from core.geometry_manager import GeometryModel
 
 AXES = {"x": 0, "y": 1, "z": 2}
 CELLS_ACROSS_INLET = {GridQuality.COARSE: 8, GridQuality.MEDIUM: 12, GridQuality.FINE: 18}
+INTERNAL_SURFACE_LEVELS = {GridQuality.COARSE: (1, 1), GridQuality.MEDIUM: (1, 2), GridQuality.FINE: (2, 3)}
+INTERNAL_MAX_CELLS = 3_000_000
 
 
 @dataclass(frozen=True)
@@ -109,12 +111,30 @@ def ends_from_masks(model: GeometryModel, inlet: np.ndarray, outlet: np.ndarray)
     return Ends(inlet, outlet, centre(inlet), centre(outlet), float(area[inlet].sum()), float(area[outlet].sum()), n_in)
 
 
-def _write_regions_stl(model: GeometryModel, ends: Ends, path: Path) -> None:
+def rotor_faces(model: GeometryModel, ends: Ends, rz: Optional[RotorZone]) -> np.ndarray:
+    """The rotating walls: the wall faces inside the rotating zone (the impeller). Everything else is a stationary,
+    non-rotating patch: a rotating-wall condition outside the zone pushes fluid through the wall."""
+    walls = ~(ends.inlet | ends.outlet)
+    if rz is None:
+        return np.zeros(len(walls), bool)
+    c = np.asarray(model.vertices, float)[np.asarray(model.faces)].mean(axis=1) - np.asarray(rz.centre, float)
+    a = np.asarray(rz.axis, float)
+    a = a / max(np.linalg.norm(a), 1e-12)
+    ax = c @ a
+    radial = np.linalg.norm(c - ax[:, None] * a, axis=1)
+    return walls & (radial < rz.radius) & (np.abs(ax) < 0.5 * rz.length)
+
+
+def _write_regions_stl(model: GeometryModel, ends: Ends, path: Path, rotor: Optional[np.ndarray] = None) -> None:
     tri = np.asarray(model.vertices, float)[np.asarray(model.faces)]
     nrm = np.asarray(model.face_normals)
-    walls = ~(ends.inlet | ends.outlet)
+    rotor = np.zeros(len(tri), bool) if rotor is None else rotor
+    walls = ~(ends.inlet | ends.outlet | rotor)
     out = []
-    for name, mask in (("inlet", ends.inlet), ("outlet", ends.outlet), ("walls", walls)):
+    regions = [("inlet", ends.inlet), ("outlet", ends.outlet), ("walls", walls)]
+    if rotor.any():
+        regions.append(("rotor", rotor))
+    for name, mask in regions:
         out.append(f"solid {name}")
         for nv, t in zip(nrm[mask], tri[mask]):
             out.append(f"facet normal {nv[0]:.7e} {nv[1]:.7e} {nv[2]:.7e}\n outer loop")
@@ -196,7 +216,8 @@ def _functions(case: InternalCase) -> str:
         fields          (phi);
     }
 """
-    return avg("inletAverage", "body_inlet") + avg("outletAverage", "body_outlet") + flow
+    flow_in = flow.replace("flowRate", "flowRateInlet").replace("body_outlet", "body_inlet")
+    return avg("inletAverage", "body_inlet") + avg("outletAverage", "body_outlet") + flow + flow_in
 
 
 def _rotor_files(rz: RotorZone) -> dict[str, str]:
@@ -209,7 +230,7 @@ def _rotor_files(rz: RotorZone) -> dict[str, str]:
 {{
     cellZone            rotor;
     active              yes;
-    nonRotatingPatches  (body_inlet body_outlet);
+    nonRotatingPatches  (body_inlet body_outlet body_walls);
     origin              {ofb._vec(c)};
     axis                {ofb._vec(a)};
     omega               {omega:.9g};
@@ -267,16 +288,29 @@ def write_internal_case(model: GeometryModel, case: InternalCase, case_dir: Opti
     layout = replace(layout, domain_min=tuple(lo), domain_max=tuple(hi), cells=tuple(int(c) for c in cells),
                      base_cell=float(base), location_in_mesh=tuple(float(x) for x in loc), lateral_type="slip",
                      freestream=tuple(v), nu=float(nu), k_inlet=float(k_in), omega_inlet=float(w_in))
-    _write_regions_stl(model, ends, d / "constant/triSurface/geometry.stl")
+    rotor_mask = rotor_faces(model, ends, case.rotor if rotor_on else None)
+    _write_regions_stl(model, ends, d / "constant/triSurface/geometry.stl", rotor_mask)
     (d / "constant/geometry").mkdir(parents=True, exist_ok=True)
     (d / "constant/geometry/geometry.stl").write_text((d / "constant/triSurface/geometry.stl").read_text(), encoding="ascii")
     preset = ofb.OPENFOAM_MESH_PRESETS[case.quality]
-    preset = replace(preset, boundary_layers=int(max(0, min(case.layers, 20))))
+    # The base cell already resolves the inlet (8-18 cells across it), so the walls need far less refinement than
+    # external flow (levels 3-4 there would give ~0.2 mm cells in a turbocharger and stall snappyHexMesh).
+    lmin, lmax = INTERNAL_SURFACE_LEVELS.get(case.quality, (1, 2))
+    if rotor_on:                         # blades are thin: at least two levels, a quarter of the base cell
+        lmax = max(lmax, 2)
+    preset = replace(preset, boundary_layers=int(max(0, min(case.layers, 20))), surface_min_level=lmin,
+                     surface_max_level=lmax)
     (d / "system/blockMeshDict").write_text(ofb._block_mesh_dict(layout), encoding="utf-8")
     snappy = ofb._snappy_dict(layout, info, preset, case.quality)
     snappy = snappy.replace('        "body.*"\n        {\n            nSurfaceLayers',
-                            '        "body_walls"\n        {\n            nSurfaceLayers')   # no layers on the ends
+                            '        "body_(walls|rotor)"\n        {\n            nSurfaceLayers')   # none on the ends
+    snappy = snappy.replace("maxGlobalCells      8000000;", f"maxGlobalCells      {INTERNAL_MAX_CELLS};")
     (d / "system/snappyHexMeshDict").write_text(snappy, encoding="utf-8")
+    for rel in ("system/surfaceFeaturesDict", "system/surfaceFeatureExtractDict"):
+        f = d / rel
+        if f.exists():                    # only edges sharper than 60°: not the facets of a smooth curved housing
+            f.write_text(f.read_text(encoding="utf-8").replace("includedAngle       150;", "includedAngle       120;")
+                         .replace("includedAngle   150;", "includedAngle   120;"), encoding="utf-8")
     # fields: internal flow along the axis, inlet / outlet patches before the "body.*" wall entry
     for fname in ("U", "p", "k", "omega", "epsilon", "nuTilda", "nut"):
         path = d / "0" / fname
@@ -289,7 +323,7 @@ def write_internal_case(model: GeometryModel, case: InternalCase, case_dir: Opti
                                                          case.outlet_pressure / atm.density) + '    "body.*"', 1)
         path.write_text(text, encoding="utf-8")
     ctrl = (d / "system/controlDict").read_text(encoding="utf-8")
-    ctrl = ctrl.replace('patches         ("body.*");', 'patches         ("body_walls");')
+    ctrl = ctrl.replace('patches         ("body.*");', 'patches         ("body_(walls|rotor)");')
     ctrl = ctrl.replace("functions\n{\n", "functions\n{\n" + _functions(case), 1)
     (d / "system/controlDict").write_text(ctrl, encoding="utf-8")
     if rotor_on or case.open_inlet:      # rotating machines: gentler SIMPLE relaxation (strong swirl, recirculation)
@@ -302,7 +336,9 @@ def write_internal_case(model: GeometryModel, case: InternalCase, case_dir: Opti
             (d / rel).write_text(text, encoding="utf-8")
         if not case.esi:          # rotating walls inside the zone (OpenFOAM.org)
             u = (d / "0/U").read_text(encoding="utf-8")
-            u = re.sub(r'("body\.\*"\s*\{\s*type\s+)noSlip;', r"\1MRFnoSlip;", u)
+            # the shared writer made every body wall rotate for mrf_rpm > 0: the housing must stay put
+            u = re.sub(r'("body\.\*"\s*\{\s*type\s+)MRFnoSlip;', r"\1noSlip;", u)
+            u = u.replace('    "body.*"', '    body_rotor\n    {\n        type            MRFnoSlip;\n    }\n    "body.*"', 1)
             (d / "0/U").write_text(u, encoding="utf-8")
     else:
         for rel in ("constant/MRFProperties", "system/createZonesDict", "system/topoSetDict"):
@@ -322,6 +358,7 @@ class InternalResult:
     loss_coefficient: float              # K = Δp_total / (½ ρ V_in²)
     reynolds: float
     yplus: tuple[float, float, float]    # min, max, mean on the walls (nan if not written)
+    flow_in: float = math.nan            # m³/s through the inlet (mass balance check)
     pressure_rise: float = 0.0           # Pa, total pressure gained (a pump / fan / compressor; = −dp_total)
     head: float = 0.0                    # m of the fluid
     hydraulic_power: float = 0.0         # W = Q × pressure rise
@@ -362,8 +399,12 @@ def read_results(case_dir: Path, case: InternalCase, ends: Ends) -> InternalResu
     except FileNotFoundError:
         pass
     rise = -dpt
+    try:
+        q_in = abs(_last_row(latest("flowRateInlet"))[1])
+    except FileNotFoundError:
+        q_in = math.nan
     return InternalResult(q, p_in, p_out, v_in, v_out, dps, dpt, dpt / max(0.5 * rho * v_in ** 2, 1e-12),
-                          rho * v_in * d_in / st.dynamic_viscosity, yplus, rise, rise / (rho * 9.80665), q * rise)
+                          rho * v_in * d_in / st.dynamic_viscosity, yplus, q_in, rise, rise / (rho * 9.80665), q * rise)
 
 
 def first_cell_height(speed: float, length: float, nu: float, y_plus: float = 50.0) -> float:
@@ -372,3 +413,10 @@ def first_cell_height(speed: float, length: float, nu: float, y_plus: float = 50
     cf = (2.0 * math.log10(re) - 0.65) ** -2.3
     u_tau = speed * math.sqrt(0.5 * cf)
     return y_plus * nu / max(u_tau, 1e-12)
+
+
+def mass_imbalance(r: InternalResult) -> float:
+    """|outflow − inflow| / inflow: a converged incompressible solution has (almost) none."""
+    if not math.isfinite(r.flow_in) or r.flow_in <= 0:
+        return math.nan
+    return abs(r.flow_rate - r.flow_in) / r.flow_in

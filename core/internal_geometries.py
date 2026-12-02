@@ -109,7 +109,7 @@ def _sdf_surface(sdf: Callable[[np.ndarray], np.ndarray], lo, hi, cell: float) -
     """The zero level of ``sdf`` (negative inside) as a triangle surface (VTK marching cubes)."""
     import pyvista as pv
 
-    lo, hi = np.asarray(lo, float) - 0.371 * cell, np.asarray(hi, float)    # no grid point exactly on a cap plane
+    lo, hi = np.asarray(lo, float) - 0.3719 * cell, np.asarray(hi, float)   # no grid point exactly on a cap plane
     dims = np.maximum(np.ceil((hi - lo) / cell).astype(int) + 2, 8)
     grid = pv.ImageData(dimensions=tuple(int(d) for d in dims), spacing=(cell, cell, cell), origin=tuple(lo))
     pts = np.asarray(grid.points)
@@ -220,8 +220,10 @@ def _centrifugal(name: str, r_eye: float, r2: float, b: float, r_out: float, bla
                  speed: float, note: str, cell: float) -> InternalGeometry:
     """Axial inlet pipe (+z) → impeller chamber (disc) → spiral volute → tangential outlet pipe (+x)."""
     l_in = 3.0 * r_eye
-    r_ch = 1.08 * r2                              # chamber radius
-    h_ch = 1.6 * b                                # chamber height (blades + clearances)
+    # a vaneless gap around the wheel: the rotating zone must keep a few cells away from the stationary housing
+    # (OpenFOAM leaks flow through stationary walls that border rotating cells)
+    r_ch = 1.25 * r2                              # chamber radius
+    h_ch = 2.2 * b                                # chamber height
     # volute: a spiral of growing section around the chamber, then a straight outlet along +x
     th = np.linspace(0.15 * math.pi, 2.0 * math.pi, 48)
     sec = 0.25 * r_out + 0.75 * r_out * (th - th[0]) / (th[-1] - th[0])
@@ -245,13 +247,13 @@ def _centrifugal(name: str, r_eye: float, r2: float, b: float, r_out: float, bla
 
     ext = r_ch + 2.0 * r_out
     lo = (-ext - cell, -ext - cell, -max(h_ch, 2 * r_out) - cell)
-    hi = (x_out + cell, ext + cell, 0.5 * h_ch + l_in + cell)
+    hi = (max(x_out, ext) + cell, ext + cell, 0.5 * h_ch + l_in + cell)
     v, f = _sdf_surface(sdf, lo, hi, cell)
     housing = (v, f)
     # backswept blades: thin closed strips between the eye and the tip, with axial clearance
     parts = [housing]
     t_bl = max(0.04 * r2, 0.0015)
-    hb = 0.8 * h_ch
+    hb = b
     for k in range(blades):
         base = 2 * math.pi * k / blades
         rr = np.linspace(0.85 * r_eye, 0.98 * r2, 12)
@@ -277,7 +279,7 @@ def _centrifugal(name: str, r_eye: float, r2: float, b: float, r_out: float, bla
     model = GeometryModel(v_all, f_all, name, None, (name,))
     inlet = _cap_mask(model, Cap((0.0, 0.0, 0.5 * h_ch + l_in), (0.0, 0.0, 1.0), r_eye))
     outlet = _cap_mask(model, Cap((x_out, end[1], end[2]), (1.0, 0.0, 0.0), r_out))
-    rotor = {"centre": (0.0, 0.0, 0.0), "axis": (0.0, 0.0, 1.0), "radius": 1.04 * r2, "length": 0.95 * h_ch, "rpm": rpm}
+    rotor = {"centre": (0.0, 0.0, 0.0), "axis": (0.0, 0.0, 1.0), "radius": 1.06 * r2, "length": 1.3 * b, "rpm": rpm}
     return InternalGeometry(model, inlet, outlet, rotor, fluid, speed, note)
 
 
@@ -292,7 +294,7 @@ def turbo_compressor() -> InternalGeometry:
     return _centrifugal("Turbocharger compressor (air, 90 000 rpm)", r_eye=0.018, r2=0.025, b=0.006, r_out=0.014,
                         blades=10, rpm=90000.0, fluid="Air", speed=30.0,
                         note="Air drawn axially into the compressor wheel, pressurised and delivered through the "
-                             "volute. A demonstration geometry: real wheels have twisted, splittered blades.",
+                             "volute. A demonstration geometry: real wheels have twisted, splittered blades. Solved incompressible: fine for the flow pattern, not for pressure ratios above ~1.2 (use the Turbocharger tool for maps).",
                         cell=0.0014)
 
 
@@ -331,7 +333,8 @@ def axial_fan_duct() -> InternalGeometry:
     model = GeometryModel(v_all, f_all, "Axial fan in a duct (air, 3000 rpm)", None, ("axial fan",))
     inlet = _cap_mask(model, Cap((0.0, 0.0, 0.0), (-1.0, 0.0, 0.0), r))
     outlet = _cap_mask(model, Cap((L, 0.0, 0.0), (1.0, 0.0, 0.0), r))
-    rotor = {"centre": (0.2, 0.0, 0.0), "axis": (1.0, 0.0, 0.0), "radius": 0.95 * r, "length": 0.05, "rpm": 3000.0}
+    # turning about −x: with this blade pitch the fan pushes the air towards +x (the outlet)
+    rotor = {"centre": (0.2, 0.0, 0.0), "axis": (-1.0, 0.0, 0.0), "radius": 0.95 * r, "length": 0.075, "rpm": 3000.0}
     return InternalGeometry(model, inlet, outlet, rotor, "Air", 5.0,
                             "A ducted fan: five twisted blades in a rotating zone push the air along the duct.")
 

@@ -2641,6 +2641,11 @@ class MainWindow(QMainWindow):
         else:
             text = (f"Flow rate   {r.flow_rate * 1e3:9.3f} L/s\nΔp          {r.dp_static:9.1f} Pa static, "
                     f"{r.dp_total:.1f} Pa total\nLoss K      {r.loss_coefficient:9.3f}\nRe (inlet)  {r.reynolds:9.3g}")
+        imb = oi.mass_imbalance(r)
+        if np.isfinite(imb) and imb > 0.05:                   # mass not conserved: the numbers are not a solution
+            text = (f"⚠ NOT CONVERGED: {r.flow_in * 1e3:.2f} L/s enter but {r.flow_rate * 1e3:.2f} L/s leave. "
+                    "Do not use these numbers: run more iterations, a finer mesh, or check the part (closed; the "
+                    "rotating zone around the blades only, a few cells clear of the stationary walls).\n") + text
         ymin, ymax, ymean = r.yplus
         if np.isfinite(ymean):
             text += f"\ny+          {ymin:.1f} … {ymax:.1f}"
@@ -2680,6 +2685,10 @@ class MainWindow(QMainWindow):
                                         f"OpenFOAM internal flow · {case.conditions.fluid}"
                                         + (f" · impeller {case.rotor.rpm:.0f} rpm" if case.rotor and case.rotor.on else ""))
         what = (f"head {r.head:.2f} m" if case.open_inlet else f"Δp {r.dp_total:.0f} Pa")
+        if np.isfinite(imb) and imb > 0.05:
+            self.notify(f"Internal flow did not converge: inlet {r.flow_in * 1e3:.2f} L/s, outlet "
+                        f"{r.flow_rate * 1e3:.2f} L/s. See the Flow type card.", "warning")
+            return
         self.notify(f"Internal flow: {r.flow_rate * 1e3:.3f} L/s, {what}. Simulation ▸ Streamline replay plays the "
                     "flow from the inlet.", "success")
 

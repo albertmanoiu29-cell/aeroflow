@@ -147,9 +147,9 @@ def test_internal_case_files(tmp_path: Path) -> None:
     stl = (d / "constant/triSurface/geometry.stl").read_text()
     assert stl.splitlines().count("solid inlet") == 1 and "solid walls" in stl
     assert "body_inlet" in (d / "0/U").read_text() and "fixedValue; value uniform (1 0 0)" in (d / "0/U").read_text()
-    assert '"body_walls"' in (d / "system/snappyHexMeshDict").read_text()
+    assert '"body_(walls|rotor)"' in (d / "system/snappyHexMeshDict").read_text()
     assert "flowRate" in (d / "system/controlDict").read_text()
-    assert "nonRotatingPatches  (body_inlet body_outlet)" in (d / "constant/MRFProperties").read_text()
+    assert "nonRotatingPatches  (body_inlet body_outlet body_walls)" in (d / "constant/MRFProperties").read_text()
     assert np.all(np.asarray(layout.domain_max) - np.asarray(layout.domain_min) < 0.7)     # wraps the part only
     off = oi.InternalCase(**{**case.__dict__, "rotor": oi.RotorZone((0, 0, 0), on=False)})
     layout2, _s, _e = oi.write_internal_case(m, off, tmp_path / "case2")
@@ -242,3 +242,28 @@ def test_internal_case_inflow_follows_the_inlet(tmp_path: Path) -> None:
                                                                      quality=GridQuality.COARSE), tmp_path / "c", ends=e)
     assert layout.freestream == pytest.approx((0.0, -2.0, 0.0), abs=1e-6)
     assert "value uniform (0 -2 0)" in (layout.case_dir / "0/U").read_text()
+
+
+def test_only_the_impeller_rotates_and_the_mesh_stays_modest(tmp_path: Path) -> None:
+    from config.settings import FlowConditions, GridQuality
+    from core import internal_geometries as ig
+    from core import openfoam_internal as oi
+
+    g = ig.build("Centrifugal pump (with impeller)")
+    e = oi.ends_from_masks(g.model, g.inlet, g.outlet)
+    rz = oi.RotorZone(g.rotor["centre"], g.rotor["axis"], g.rotor["radius"], g.rotor["length"], g.rotor["rpm"])
+    rot = oi.rotor_faces(g.model, e, rz)
+    assert rot.sum() == 552                                     # the six blades, nothing of the housing
+    case = oi.InternalCase(FlowConditions(velocity_ms=1.0, fluid="Water"), quality=GridQuality.MEDIUM, rotor=rz,
+                           open_inlet=True)
+    layout, _s, _e = oi.write_internal_case(g.model, case, tmp_path / "p", ends=e)
+    d = layout.case_dir
+    u = (d / "0/U").read_text()
+    assert "body_rotor\n    {\n        type            MRFnoSlip" in u and u.count("MRFnoSlip") == 1  # housing: noSlip
+    assert "body_walls)" in (d / "constant/MRFProperties").read_text()                  # the housing stays put
+    snappy = (d / "system/snappyHexMeshDict").read_text()
+    assert "level (1 2)" in snappy and "maxGlobalCells      3000000;" in snappy
+    assert "flowRateInlet" in (d / "system/controlDict").read_text()
+    r = oi.InternalResult(0.0292, 0, 0, 3.7, 24, 0, 0, 0, 1, (1, 1, 1), 0.0083)
+    assert oi.mass_imbalance(r) > 1.0
+    assert oi.mass_imbalance(oi.InternalResult(0.003911, 0, 0, 2, 2, 0, 0, 0, 1, (1, 1, 1), 0.00391)) < 0.01

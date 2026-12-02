@@ -3,6 +3,16 @@
 All notable changes to AeroFlow Studio. Versions follow [semantic versioning](https://semver.org/);
 download releases from the [Releases page](https://github.com/albertmanoiu29-cell/aeroflow/releases).
 
+## [2.6.1] - 2026-12-04
+
+### Fixed
+- **Turbocharger (and any small internal part) stuck in "snappyHexMesh: Refinement phase":** internal flow used the external-flow wall refinement (3-4 levels), which made ~0.2 mm cells on every wall of a 10 cm compressor. Internal parts now refine 1-2 levels (the base cell already resolves the inlet), only edges sharper than 60° count as features, and the mesh is capped at 3 million cells: the compressor meshes in minutes.
+- **Pumps, compressors and fans did not conserve mass** (several times more water left than entered): the rotating-wall condition was applied to the whole housing, which then pushed fluid through its own walls. Only the impeller's walls inside the rotating zone turn now; the housing is a stationary, non-rotating patch. Stationary walls that border rotating cells also leak in OpenFOAM, so the built-in pump and compressor now have a vaneless gap around the wheel and a rotating zone sized to the blades. Pump, compressor and fan now conserve mass exactly; the ducted fan blew backwards and now pushes the air to its outlet.
+- Machines use stronger under-relaxation, at least two wall-refinement levels (thin blades), and report pressure rise, head and hydraulic power.
+
+### Added
+- **Mass-balance check** on every internal run: when the flow in and the flow out differ by more than 5 %, the results are shown as *not converged* instead of as numbers.
+
 ## [2.6.0] - 2026-12-03
 
 ### Internal flow in the wind tunnel
