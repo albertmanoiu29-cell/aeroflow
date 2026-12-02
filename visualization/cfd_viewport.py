@@ -1681,6 +1681,157 @@ class CFDViewport(QWidget):
         img = self.plotter.screenshot(None, return_img=True)
         return np.asarray(img)[..., :3]
 
+    # -- streamline replay: the lines grow from the seeds over and around the body ------------------------------
+    def _prepare_replay(self, color_by: str = "speed") -> bool:
+        """Split the streamlines into segments tagged with their flow time from the seed. ``color_by``:
+        "speed" (|V|/V∞) or "deflection" (angle between the local flow and the free stream, degrees)."""
+        lines = self._lines
+        if lines is None or lines.n_points == 0 or self._result is None:
+            return False
+        pts = np.asarray(lines.points, dtype=float)
+        conn = np.asarray(lines.lines)
+        t = (np.asarray(lines.point_data["IntegrationTime"], dtype=float) if "IntegrationTime" in lines.point_data
+             else None)
+        vel = np.asarray(lines.point_data["velocity"], dtype=float) if "velocity" in lines.point_data else None
+        seg_a, seg_b, seg_t, line_id = [], [], [], []
+        i = k = 0
+        while i < len(conn):
+            n = int(conn[i])
+            ids = conn[i + 1:i + 1 + n]
+            i += n + 1
+            if n < 2:
+                continue
+            tt = (t[ids] - t[ids][0]) if t is not None else np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(pts[ids], axis=0), axis=1))]
+            seg_a.append(ids[:-1])
+            seg_b.append(ids[1:])
+            seg_t.append(tt[1:])
+            line_id.append(np.full(n - 1, k))
+            k += 1
+        if not seg_a:
+            return False
+        a, b, st, lid = (np.concatenate(x) for x in (seg_a, seg_b, seg_t, line_id))
+        v_inf = max(self._result.field.freestream_ms, 1e-9)
+        if vel is not None and color_by == "deflection":
+            d = np.asarray(self._result.conditions.freestream_direction(), dtype=float)
+            sp = np.maximum(np.linalg.norm(vel, axis=1), 1e-12)
+            scal = np.degrees(np.arccos(np.clip(vel @ d / sp, -1.0, 1.0)))
+            title, cmap, clim = "Flow deflection (°)", "magma", (0.0, max(float(np.percentile(scal, 99)), 5.0))
+        else:
+            scal = (np.linalg.norm(vel, axis=1) / v_inf) if vel is not None else np.ones(len(pts))
+            title, cmap, clim = "Speed V/V∞", SEQUENTIAL_CMAP, (0.0, max(float(np.percentile(scal, 99.5)), 1.0))
+        big = float(st.max()) * 2.0 + 1.0
+        poly = pv.PolyData(pts.copy())
+        poly.point_data["replay"] = scal.astype(np.float32)
+        poly.lines = np.empty(0, dtype=np.int64)
+        heads = pv.PolyData(pts[:1].copy())
+        self._replay = {"a": a, "b": b, "t": st, "line": lid, "keys": st + lid * big, "big": big, "n_lines": k,
+                        "T": float(st.max()), "poly": poly, "heads": heads, "pts": pts}
+        for name in (ACTOR_STREAMLINES, ACTOR_PARTICLES):
+            actor = self.plotter.actors.get(name)
+            if actor is not None:
+                actor.SetVisibility(False)
+        self.plotter.add_mesh(poly, name="replay_lines", scalars="replay", cmap=cmap, clim=clim, line_width=3,
+                              render_lines_as_tubes=True, scalar_bar_args=self._bar_args(title, 1), reset_camera=False)
+        self.plotter.add_mesh(heads, name="replay_heads", color="#FFFFFF", point_size=9.0,
+                              render_points_as_spheres=True, lighting=False, reset_camera=False, pickable=False)
+        return True
+
+    def _replay_frame(self, tau: float) -> None:
+        """Show every segment the flow has reached by time ``tau`` (s of flow time) and a marker at each front."""
+        r = self._replay
+        mask = r["t"] <= tau
+        segs = np.column_stack([np.full(int(mask.sum()), 2), r["a"][mask], r["b"][mask]]).ravel()
+        r["poly"].lines = segs if segs.size else np.empty(0, dtype=np.int64)
+        idx = np.searchsorted(r["keys"], np.arange(r["n_lines"]) * r["big"] + tau, side="right") - 1
+        started = (idx >= 0) & (r["line"][np.clip(idx, 0, None)] == np.arange(r["n_lines"]))
+        front = r["b"][idx[started]]
+        r["heads"].points = r["pts"][front] if front.size else r["pts"][:1] * np.nan
+        self.plotter.render()
+
+    def start_replay(self, seconds: float = 8.0, color_by: str = "speed", loop: bool = True) -> bool:
+        """Play the streamlines growing from the seeds through the flow (``seconds`` of wall time for the longest
+        line). Returns False when there are no streamlines to replay (solve first)."""
+        self.stop_replay()
+        if self._lines is None:
+            self.settings = replace(self.settings, show_streamlines=True)
+            self._build_streamlines()
+        if not self._prepare_replay(color_by):
+            return False
+        r = self._replay
+        r.update(tau=0.0, rate=r["T"] / max(seconds, 0.5), loop=loop)
+        self._stop_animation()
+        self._replay_timer = QTimer(self)
+        self._replay_timer.timeout.connect(self._replay_tick)
+        self._replay_timer.start(33)
+        return True
+
+    def _replay_tick(self) -> None:
+        r = getattr(self, "_replay", None)
+        if r is None:
+            return
+        r["tau"] += 0.033 * r["rate"]
+        if r["tau"] > r["T"] * 1.15:                 # hold the full picture briefly, then start again
+            if not r["loop"]:
+                self._replay_timer.stop()
+                return
+            r["tau"] = 0.0
+        self._replay_frame(r["tau"])
+
+    def stop_replay(self) -> None:
+        timer = getattr(self, "_replay_timer", None)
+        if timer is not None:
+            timer.stop()
+        if getattr(self, "_replay", None) is not None:
+            self._remove("replay_lines")
+            self._remove("replay_heads")
+            for name in (ACTOR_STREAMLINES, ACTOR_PARTICLES):
+                actor = self.plotter.actors.get(name)
+                if actor is not None:
+                    actor.SetVisibility(True)
+            self._replay = None
+            self.plotter.render()
+
+    @property
+    def replaying(self) -> bool:
+        return getattr(self, "_replay", None) is not None
+
+    def record_replay(self, path: str | Path, seconds: float = 8.0, fps: int = 30, color_by: str = "speed",
+                      orbit_deg: float = 40.0, progress: Optional[Any] = None) -> Path:
+        """Render the replay frame by frame to MP4 / GIF, the camera orbiting ``orbit_deg`` meanwhile."""
+        from PySide6.QtWidgets import QApplication
+
+        self.stop_replay()
+        if self._lines is None:
+            self.settings = replace(self.settings, show_streamlines=True)
+            self._build_streamlines()
+        if not self._prepare_replay(color_by):
+            raise RuntimeError("No streamlines to replay: solve first (the streamlines come from the flow field).")
+        out = Path(path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        r = self._replay
+        frames = max(int(seconds * fps), 2)
+        cam = self.plotter.camera
+        images: list[np.ndarray] = []
+        try:
+            for i in range(frames):
+                cam.azimuth = cam.azimuth + orbit_deg / frames
+                self._replay_frame(r["T"] * 1.1 * i / (frames - 1))
+                images.append(self.grab_frame())
+                if progress:
+                    progress(int(100 * (i + 1) / frames))
+                QApplication.processEvents()
+        finally:
+            self.stop_replay()
+        if out.suffix.lower() == ".mp4":
+            self._write_mp4(out, images, fps)
+        else:
+            from PIL import Image
+
+            pil = [Image.fromarray(np.ascontiguousarray(im)) for im in images]
+            pil[0].save(str(out), save_all=True, append_images=pil[1:], duration=int(round(1000 / fps)), loop=0)
+        log.info("Streamline replay saved: %s", out)
+        return out
+
     def record_gif(self, path: str | Path, frames: int = 72, fps: int = 24, rotate: bool = True,
                    progress: Optional[Any] = None) -> Path:
         """Record a rotating (and, if enabled, flowing) animation to GIF."""

@@ -486,6 +486,8 @@ class MainWindow(QMainWindow):
         a(m_file, "Save screenshot (transparent background)…", lambda: self.screenshot_dialog(transparent=True),
           "Ctrl+Shift+S", "4K PNG of the 3-D view without background or floor - for slides and papers")
         a(m_file, "Record animation (MP4 / GIF)…", self.record_gif, "", "Rotating flow animation")
+        a(m_file, "Save streamline replay video (MP4 / GIF)…", self.record_replay, "",
+          "The streamlines growing from the seeds over and through the shape, the camera orbiting slowly")
         a(m_file, "Record any window with a title card…", self.open_recorder, "Ctrl+Alt+R",
           "Film a lab, a tool window, the 3-D view or the charts as MP4 or GIF, opened by a title card")
         m_file.addSeparator()
@@ -587,6 +589,12 @@ class MainWindow(QMainWindow):
           "a response map, a fitted response surface and its optimum")
         a(m_sim, "Polar corrections (ground effect, tunnel walls)…", self.open_corrections, "",
           "The polar near the ground (takeoff, landing), or measured tunnel data corrected to free air")
+        m_replay = m_sim.addMenu("Streamline replay (animation)")
+        a(m_replay, "Play: coloured by speed", lambda: self.replay_streamlines("speed"), "Ctrl+Shift+Y",
+          "Watch the streamlines start upstream and flow over the shape to where they end up")
+        a(m_replay, "Play: coloured by deflection", lambda: self.replay_streamlines("deflection"), "",
+          "Colour by how far the shape has turned the flow from its original direction")
+        a(m_replay, "Stop", lambda: self.cfd_view.stop_replay(), "", "Back to the normal streamlines")
         a(m_sim, "Pin result for comparison", self.pin_result, "",
           "Remember the current result and polar as 'A' to compare later designs against")
         a(m_sim, "Compare with pinned result…", self.compare_results, "Ctrl+Shift+K",
@@ -1924,6 +1932,39 @@ class MainWindow(QMainWindow):
             self.notify(f"Screenshot saved: {Path(path).name}", "success")
         except Exception as exc:  # noqa: BLE001
             self._error("Screenshot failed", str(exc))
+
+    def replay_streamlines(self, color_by: str = "speed") -> None:
+        if self.mode != AppMode.CFD:
+            self._set_mode(AppMode.CFD)
+        if not self.cfd_view.start_replay(8.0, color_by):
+            self._status("Solve first: the replay animates the streamlines of the computed flow.")
+            return
+        self.notify("Streamline replay: Simulation ▸ Streamline replay ▸ Stop to return.", "info")
+
+    def record_replay(self) -> None:
+        if self._recording:
+            return
+        if self.mode != AppMode.CFD:
+            self._set_mode(AppMode.CFD)
+        path, chosen = QFileDialog.getSaveFileName(
+            self, "Save streamline replay", str(get_paths().exports / self._default_name("_replay.mp4")),
+            "MP4 video (*.mp4);;Animated GIF (*.gif)")
+        if not path:
+            return
+        if Path(path).suffix.lower() not in (".mp4", ".gif"):
+            path += ".gif" if "gif" in chosen.lower() else ".mp4"
+        self._recording = True
+        self.menu_bar.setEnabled(False)
+        self.sb_progress.show()
+        try:
+            self.cfd_view.record_replay(path, 8.0, 30, progress=lambda pct: self.sb_progress.setValue(int(pct * 10)))
+            self.notify(f"Replay saved: {Path(path).name}", "success")
+        except Exception as exc:  # noqa: BLE001
+            self._error("Recording failed", str(exc))
+        finally:
+            self._recording = False
+            self.menu_bar.setEnabled(True)
+            self.sb_progress.hide()
 
     def record_gif(self) -> None:
         """Record a rotating flow animation."""
