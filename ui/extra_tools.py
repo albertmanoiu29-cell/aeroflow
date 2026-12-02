@@ -622,6 +622,53 @@ class FluidsTool(QuickTool):
                       [v["t"], v["t"]])
 
 
+# -- turbocharger / centrifugal compressor ---------------------------------------------------------------------
+class TurboTool(QuickTool):
+    TITLE = "Turbocharger and centrifugal compressor"
+    NOTE = ("Meanline model: Euler work with Wiesner slip and backsweep, efficiency falling away from the design flow, "
+            "surge at the peak of each speed line, choke at the inducer throat; a radial turbine driven by the exhaust "
+            "and the shaft speed at which the powers balance. For the 3-D flow inside the wheel use OpenFOAM with a "
+            "rotating zone.")
+    INPUTS = (Num("air", "Engine air flow", 0.005, 2.0, 0.12, 3, "kg/s", 0.01),
+              Num("texh", "Exhaust temperature", 400, 1300, 1000, 0, "K", 10),
+              Num("wg", "Wastegate open", 0, 90, 0, 0, "%", 5),
+              Num("d2", "Compressor wheel diameter", 20, 300, 50, 1, "mm", 1),
+              Num("b2", "Exit blade height / D2", 0.03, 0.2, 0.08, 3, "", 0.005),
+              Num("z", "Blades", 6, 24, 12, 0, "", 1), Num("beta", "Backsweep", 0, 50, 30, 0, "°", 1),
+              Num("eta", "Peak compressor efficiency", 50, 90, 78, 0, "%", 1),
+              Num("at", "Turbine effective area", 0.5, 50, 6.5, 2, "cm²", 0.25),
+              Num("etat", "Turbine efficiency", 40, 90, 70, 0, "%", 1),
+              Num("nmax", "Speed limit", 20, 400, 250, 0, "k rpm", 5),
+              Num("t01", "Intake temperature", -30, 50, 20, 0, "°C", 1))
+    CHARTS = (Chart("Compressor map (operating point ●)", "mass flow (kg/s)", "pressure ratio"),
+              Chart("Impeller exit velocity triangle", "tangential (m/s)", "meridional (m/s)", equal=True))
+
+    def compute(self, v: dict) -> Output:
+        from core import turbo as tb
+
+        c = tb.Compressor(v["d2"] / 1e3, v["b2"], int(v["z"]), v["beta"], v["eta"] / 100.0)
+        t = tb.Turbine(v["etat"] / 100.0, v["at"] * 1e-4)
+        t01 = v["t01"] + 273.15
+        r = tb.match(c, t, v["air"], v["texh"], wastegate=v["wg"] / 100.0, t01=t01, rpm_max=v["nmax"] * 1e3)
+        mp = tb.compressor_map(c, v["nmax"] * 1e3, t01)
+        curves = [Curve(f"{n / 1e3:.0f}k rpm", m, pr) for n, (m, pr, _e) in zip(mp.speeds_rpm, mp.lines)]
+        curves += [Curve("surge", *mp.surge, "dash"), Curve("choke", *mp.choke, "dot"),
+                   Curve("operating point", [v["air"]], [r.boost_ratio], "scatter")]
+        tri = tb.velocity_triangle(c, v["air"], r.rpm, t01)
+        vec = []
+        for name, (x, y) in (("U2 (blade)", tri["U"]), ("C2 (absolute)", tri["C"])):
+            vec.append(Curve(name, [0, x], [0, y]))
+        vec.append(Curve("W2 (relative)", [tri["U"][0], tri["U"][0] + tri["W"][0]], [0, tri["W"][1]]))
+        text = (f"Shaft speed  {r.rpm / 1e3:8.0f} k rpm\nBoost        {r.boost_kpa:8.0f} kPa (PR {r.boost_ratio:.2f})\n"
+                f"Comp. η      {r.compressor_eff * 100:8.1f} %\nOutlet temp  {r.outlet_temp - 273.15:8.0f} °C\n"
+                f"Power        {r.compressor_power / 1e3:8.1f} kW\nTurbine ER   {r.expansion_ratio:8.2f}\n"
+                f"Surge margin {r.surge_margin * 100:8.0f} %"
+                + ("\n⚠ in surge: a smaller wheel or less boost" if r.surge_margin < 0 else "")
+                + ("\n⚠ choked: the compressor is too small for this air flow" if r.choked else "")
+                + ("\n⚠ at the speed limit: open the wastegate or a bigger wheel" if r.rpm >= v["nmax"] * 1e3 * 0.999 else ""))
+        return Output(text, [curves, vec])
+
+
 #: key -> (menu text, class, tooltip)
 EXTRA_TOOLS: dict[str, tuple[str, type, str]] = {
     "windturbine": ("Wind turbine (power curve, annual energy)…", WindTurbineTool,
@@ -642,6 +689,8 @@ EXTRA_TOOLS: dict[str, tuple[str, type, str]] = {
                   "Derivative table, longitudinal and lateral modes and their MIL-F-8785C levels"),
     "builder": ("Parametric aircraft builder (and AVL / XFLR5 / SU2 export)…", AircraftBuilderTool,
                 "Build a fuselage, wing, tails and nacelles from sliders; load into the wind tunnel or export"),
+    "turbo": ("Turbocharger and centrifugal compressor…", TurboTool,
+              "Compressor map with surge and choke, turbine matching, boost pressure and the velocity triangle"),
     "fluids": ("Fluids (water, oils, fuels, gases, your own)…", FluidsTool,
                "Properties against temperature of every fluid the solvers can use; add your own"),
     "polarfit": ("Fit a measured polar…", PolarFitTool,
