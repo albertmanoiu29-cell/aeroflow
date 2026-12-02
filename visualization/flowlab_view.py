@@ -267,6 +267,20 @@ class FlowLabView(QWidget):
     def _rebuild_obstacle(self, force_clear: bool = False) -> None:
         nx, ny = self.lab.nx, self.lab.ny
         drawn = None if force_clear else getattr(self, "_drawn", None)
+        from core.ducts import duct_mask
+        from core.shapes2d import DUCTS
+
+        if self.kind in DUCTS:                      # internal flow: walls everywhere but the duct
+            mask, ref = duct_mask(DUCTS[self.kind], nx, ny)
+            self._outline = None
+            if drawn is not None and drawn.shape == mask.shape:
+                mask |= drawn
+            else:
+                self._drawn = np.zeros_like(mask)
+            self.lab.set_obstacle(mask, ref)
+            if not self.running:
+                self._render()
+            return
         if self.kind is Obstacle2D.EMPTY:
             outline = None
         elif self.kind is Obstacle2D.MODEL_SECTION:

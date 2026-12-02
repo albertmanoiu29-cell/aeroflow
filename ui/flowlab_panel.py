@@ -188,6 +188,11 @@ class FlowLabPanel(QWidget):
             b.clicked.connect(lambda _=False, v=value: self.re.set_value(v) or self.view.set_reynolds(v))
             presets.addWidget(b)
         card.add_layout(presets)
+        self.t_pump = ToggleSwitch("Pump / fan running", True,
+                                   "The inflow is driven by a pump (inside a duct) or a fan (the tunnel). Switch it "
+                                   "off and the flow runs down; on, and it spools up again")
+        self.t_pump.toggled.connect(lambda on: self.view.lab.set_pump(bool(on)))
+        card.add(self.t_pump)
         return card
 
     def _display_card(self) -> AccordionCard:

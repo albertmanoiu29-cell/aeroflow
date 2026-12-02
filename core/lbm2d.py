@@ -618,6 +618,8 @@ class FlowLab2D:
 
     def reset(self) -> None:
         """Restart from uniform flow (the obstacle is kept)."""
+        on = getattr(self, "_pump", (1.0, 1.0, 0))[1]
+        self._pump = (on, on, 0)                  # the step counter restarts: keep the pump's state settled
         self._drain()
         self.reset_average()
         self._gpu_state_dirty = True
@@ -646,7 +648,26 @@ class FlowLab2D:
     def _inlet_speed(self, steps: Optional[int] = None) -> float:
         s = self.steps if steps is None else steps
         ramp = min(1.0, (s + 1) / self.ramp_steps)
-        return self.u_lattice * (3.0 * ramp * ramp - 2.0 * ramp ** 3)   # smoothstep ramp
+        return self.u_lattice * (3.0 * ramp * ramp - 2.0 * ramp ** 3) * self._pump_level(s)   # smoothstep ramp
+
+    # -- the inlet as a pump / fan that can be switched on and off ------------------------------------
+    pump_spool_steps = 2500                   # lattice steps for the pump to spool up or run down
+
+    def _pump_level(self, s: int) -> float:
+        p = getattr(self, "_pump", (1.0, 1.0, 0))
+        a, b, t0 = p
+        r = min(max((s - t0) / self.pump_spool_steps, 0.0), 1.0)
+        return a + (b - a) * (3.0 * r * r - 2.0 * r ** 3)
+
+    @property
+    def pump_on(self) -> bool:
+        return getattr(self, "_pump", (1.0, 1.0, 0))[1] > 0.5
+
+    def set_pump(self, on: bool) -> None:
+        """Switch the inflow (the pump / fan driving the flow) on or off; it spools up or runs down smoothly."""
+        if on == self.pump_on:
+            return
+        self._pump = (self._pump_level(self.steps), 1.0 if on else 0.0, self.steps)
 
     def step(self, n: int, dye: bool = True, particles: bool = True) -> int:
         """Advance ``n`` lattice steps (plus the tracers) and wait for them. Returns the steps done.

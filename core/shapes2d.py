@@ -41,7 +41,25 @@ class Obstacle2D(str, Enum):
     WEDGE = "Wedge / triangle"
     MODEL_SECTION = "Section of the 3-D model"
     EMPTY = "Empty tunnel (draw your own)"
+    # internal flow: the fluid flows through a duct (core.ducts); the inlet is a pump you can switch off
+    DUCT = "Inside: straight duct"
+    EXPANSION = "Inside: sudden expansion"
+    CONTRACTION = "Inside: contraction (nozzle)"
+    VENTURI = "Inside: venturi"
+    ORIFICE = "Inside: orifice plate"
+    VALVE = "Inside: half-open gate valve"
+    BEND = "Inside: dog-leg bend"
+    DUCT_CYLINDER = "Inside: duct with a cylinder"
 
+
+#: internal-flow shapes and their core.ducts names
+DUCTS: dict = {}
+
+
+DUCTS.update({Obstacle2D.DUCT: "Straight duct", Obstacle2D.EXPANSION: "Sudden expansion",
+              Obstacle2D.CONTRACTION: "Contraction (nozzle)", Obstacle2D.VENTURI: "Venturi",
+              Obstacle2D.ORIFICE: "Orifice plate", Obstacle2D.VALVE: "Half-open gate valve",
+              Obstacle2D.BEND: "Dog-leg bend", Obstacle2D.DUCT_CYLINDER: "Duct with a cylinder"})
 
 #: Shapes whose reference length is the chord (streamlined) rather than the diameter (bluff).
 STREAMLINED: frozenset[Obstacle2D] = frozenset({Obstacle2D.AIRFOIL, Obstacle2D.AIRFOIL_FILE, Obstacle2D.PLATE, Obstacle2D.ELLIPSE,
