@@ -305,6 +305,9 @@ def write_internal_case(model: GeometryModel, case: InternalCase, case_dir: Opti
     snappy = snappy.replace('        "body.*"\n        {\n            nSurfaceLayers',
                             '        "body_(walls|rotor)"\n        {\n            nSurfaceLayers')   # none on the ends
     snappy = snappy.replace("maxGlobalCells      8000000;", f"maxGlobalCells      {INTERNAL_MAX_CELLS};")
+    # the external-flow refinement box would refine the whole inside of the part (8x the cells per level): off
+    snappy = re.sub(r"(mode inside;\s*level\s+)\d+;", r"\g<1>0;", snappy)
+    snappy = re.sub(r"levels\s*\(\(1E15 \d+\)\);", "levels ((1E15 0));", snappy)
     (d / "system/snappyHexMeshDict").write_text(snappy, encoding="utf-8")
     for rel in ("system/surfaceFeaturesDict", "system/surfaceFeatureExtractDict"):
         f = d / rel

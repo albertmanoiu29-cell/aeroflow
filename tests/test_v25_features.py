@@ -267,3 +267,22 @@ def test_only_the_impeller_rotates_and_the_mesh_stays_modest(tmp_path: Path) -> 
     r = oi.InternalResult(0.0292, 0, 0, 3.7, 24, 0, 0, 0, 1, (1, 1, 1), 0.0083)
     assert oi.mass_imbalance(r) > 1.0
     assert oi.mass_imbalance(oi.InternalResult(0.003911, 0, 0, 2, 2, 0, 0, 0, 1, (1, 1, 1), 0.00391)) < 0.01
+
+
+def test_internal_mesh_has_no_refinement_box_and_progress_is_parsed(tmp_path: Path) -> None:
+    import re
+
+    from config.settings import FlowConditions, GridQuality
+    from core import internal_geometries as ig
+    from core import openfoam_bridge as ofb
+    from core import openfoam_internal as oi
+
+    g = ig.build("Venturi meter")
+    e = oi.ends_from_masks(g.model, g.inlet, g.outlet)
+    layout, _s, _e = oi.write_internal_case(g.model, oi.InternalCase(FlowConditions(fluid="Water"),
+                                                                     quality=GridQuality.FINE), tmp_path / "v", ends=e)
+    snappy = (layout.case_dir / "system/snappyHexMeshDict").read_text()
+    assert re.search(r"mode inside;\s*level\s+0;", snappy) and "levels ((1E15 0));" in snappy   # not the whole part
+    m = ofb._RE_SNAPPY_ITER.match("After refinement surface refinement iteration 1 : cells:773060  faces:2523048")
+    assert m.group(1) == "surface refinement iteration 1" and m.group(2) == "773060"
+    assert ofb._RE_SNAPPY_ITER.match("Morph iteration 4") and not ofb._RE_SNAPPY_ITER.match("Merging all points")

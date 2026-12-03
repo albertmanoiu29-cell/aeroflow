@@ -3,6 +3,12 @@
 All notable changes to AeroFlow Studio. Versions follow [semantic versioning](https://semver.org/);
 download releases from the [Releases page](https://github.com/albertmanoiu29-cell/aeroflow/releases).
 
+## [2.6.2] - 2026-12-03
+
+### Fixed
+- **Internal flow stuck in "snappyHexMesh: Refinement phase":** the external-flow refinement box was still active and refined the entire inside of the part (8× the cells per level, e.g. 107 000 → 773 000 cells for the venturi). It is off for internal flow: the venturi now meshes in about 30 s and a whole internal run (mesh, solve, results) takes about 3-4 minutes.
+- **No progress while meshing or solving:** the Flow type card and the status bar now show every stage, each refinement / snapping / layer iteration with the cell count, and the solver iterations, with a progress bar.
+
 ## [2.6.1] - 2026-12-04
 
 ### Fixed

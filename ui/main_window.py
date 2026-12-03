@@ -2599,17 +2599,22 @@ class MainWindow(QMainWindow):
             class _B(QObject):
                 done = _Signal(object, str)
                 line = _Signal(str)
+                progress = _Signal(float, str)
 
             bridge = _B(self)
             bridge.done.connect(self._internal_done)
             bridge.line.connect(lambda t: log.info("%s", t))
+            bridge.line.connect(lambda t: self.cfd_panel.internal_result.setText(f"OpenFOAM: {t.strip()} — Esc aborts")
+                                if t.strip().startswith("snappyHexMesh:") else None)     # live meshing progress
+            bridge.progress.connect(self._internal_progress)
             self._internal_bridge = bridge
 
         def work() -> None:
             try:
                 layout, settings, ends_ = oi.write_internal_case(model, case, ends=e)
                 bridge.line.emit(f"Internal flow case: {layout.case_dir}")
-                self._internal_runner = ofb.OpenFOAMRunner(env, on_log=bridge.line.emit)
+                self._internal_runner = ofb.OpenFOAMRunner(env, on_log=bridge.line.emit,
+                                                           on_progress=lambda f, m: bridge.progress.emit(float(f), str(m)))
                 self._internal_runner.run(layout, settings)
                 res = oi.read_results(layout.case_dir, case, ends_)
                 bridge.done.emit((res, layout.case_dir, ends_, case, model), "")
@@ -2617,6 +2622,13 @@ class MainWindow(QMainWindow):
                 bridge.done.emit(None, str(exc))
 
         threading.Thread(target=work, name="internal-flow", daemon=True).start()
+
+    def _internal_progress(self, frac: float, message: str) -> None:
+        """Progress of the OpenFOAM stages (mesh, solver iterations) in the status bar and the Flow type card."""
+        self.sb_progress.show()
+        self.sb_progress.setValue(int(max(0.0, min(frac, 1.0)) * 1000))
+        self.cfd_panel.internal_result.setText(f"OpenFOAM: {message} ({frac * 100:.0f} %) — Esc aborts")
+        self._status(f"Internal flow: {message} ({frac * 100:.0f} %)")
 
     def _internal_done(self, payload, error: str) -> None:
         import numpy as np
@@ -2626,6 +2638,7 @@ class MainWindow(QMainWindow):
         from core import openfoam_internal as oi
 
         self._internal_runner = None
+        self.sb_progress.hide()
         p = self.cfd_panel
         p.set_busy(False)
         if payload is None:

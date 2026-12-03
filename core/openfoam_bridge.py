@@ -65,7 +65,10 @@ CREATE_NEW_PROCESS_GROUP: Final[int] = 0x00000200 if IS_WINDOWS else 0
 _RE_TIME = re.compile(r"^\s*Time\s*=\s*([0-9.eE+-]+)\s*[a-zA-Z]*\s*$")   # OpenFOAM 12+ appends a unit: "1s"
 _RE_RESIDUAL = re.compile(r"Solving for\s+(\w+),\s*Initial residual\s*=\s*([0-9.eE+-]+)")
 _RE_COEFF = re.compile(r"\b(Cd|Cl|Cm|CmPitch|Cs)\s*[:=]\s*([-+0-9.eE]+)")
-_RE_SNAPPY_PHASE = re.compile(r"^(Castellated mesh|Snapping|Layer addition|Refinement phase|Morph iteration)")
+_RE_SNAPPY_PHASE = re.compile(r"^(Castellated mesh|Snapping|Layer addition|Refinement phase)")
+_RE_SNAPPY_ITER = re.compile(r"^(?:After refinement )?((?:feature|surface|shell|gap) refinement iteration \d+|"
+                             r"Morph iteration \d+|Layer addition iteration \d+|Snapping iteration \d+)"
+                             r"(?:\s*:\s*cells:(\d+))?", re.IGNORECASE)
 
 # Shell fragment that finds and sources an OpenFOAM environment when one is not already on PATH.
 _SOURCE_SNIPPET: Final[str] = (
@@ -1684,6 +1687,10 @@ class OpenFOAMRunner:
                             ph = _RE_SNAPPY_PHASE.match(line)
                             if ph:
                                 self._on_log(f"  snappyHexMesh: {ph.group(1)}")
+                            it = _RE_SNAPPY_ITER.match(line)
+                            if it:                     # progress inside a phase: iteration and mesh size
+                                cells = f" — {int(it.group(2)):,} cells" if it.group(2) else ""
+                                self._on_log(f"  snappyHexMesh: {it.group(1).strip()}{cells}")
                         if "FOAM FATAL" in line or "FOAM FATAL IO ERROR" in line:
                             self._on_log(line)
             if current:
