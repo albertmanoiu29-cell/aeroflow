@@ -7,6 +7,7 @@ download releases from the [Releases page](https://github.com/albertmanoiu29-cel
 
 ### Fixed
 - **Internal flow stuck in "snappyHexMesh: Refinement phase":** the external-flow refinement box was still active and refined the entire inside of the part (8× the cells per level, e.g. 107 000 → 773 000 cells for the venturi). It is off for internal flow: the venturi now meshes in about 30 s and a whole internal run (mesh, solve, results) takes about 3-4 minutes.
+- **OpenFOAM lift and drag were the last iteration only:** on parts with an unsteady wake (pods, fin roots, blunt tails) the steady solution keeps swinging, so a symmetric body at 0° could show, for example, −1.2 N of lift. The coefficients are now averaged over the last 30 % of the run, and a warning gives their spread (e.g. CL +0.010 ± 0.045) when they have not settled.
 - **No progress while meshing or solving:** the Flow type card and the status bar now show every stage, each refinement / snapping / layer iteration with the cell count, and the solver iterations, with a progress bar.
 
 ## [2.6.1] - 2026-12-04

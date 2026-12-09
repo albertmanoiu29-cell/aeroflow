@@ -1764,31 +1764,44 @@ def _failure_hint(stage: str, tail: str) -> str:
 # ---------------------------------------------------------------------------
 # Results
 # ---------------------------------------------------------------------------
-def read_force_coefficients(case_dir: Path) -> dict[str, float]:
-    """Read the last row of the forceCoeffs output (Foundation or ESI layout). Empty dict if absent."""
+#: share of the run averaged for the reported coefficients (the end of the run, after the start-up transient)
+AVERAGE_FRACTION = 0.3
+
+
+def read_force_coefficients(case_dir: Path, average_fraction: float = AVERAGE_FRACTION) -> dict[str, float]:
+    """The force coefficients averaged over the last ``average_fraction`` of the run (Foundation or ESI layout),
+    plus their spread there as ``<name>_band`` (half of the 5-95 % range). Bluff parts (pods, fin roots, blunt tails)
+    make the steady solution keep swinging: the last iteration alone can show lift on a symmetric body at 0°.
+    Empty dict if absent."""
     root = Path(case_dir) / "postProcessing"
     if not root.is_dir():
         return {}
     candidates = sorted(list(root.rglob("forceCoeffs*.dat")) + list(root.rglob("coefficient*.dat")),
                         key=lambda p: p.stat().st_mtime)
+    names = {"CmPitch": "Cm", "Cm": "Cm", "Cd": "Cd", "Cl": "Cl", "Cs": "Cs"}
     for path in reversed(candidates):
         try:
             header: list[str] = []
-            last: list[str] = []
+            rows: list[list[str]] = []
             for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
                 if line.startswith("#"):
                     cols = line.lstrip("#").split()
                     if cols and cols[0].lower() == "time":
                         header = cols
                 elif line.strip():
-                    last = line.split()
-            if not header or not last:
+                    rows.append(line.split())
+            if not header or not rows:
                 continue
+            tail = rows[-max(1, int(round(len(rows) * average_fraction))):]
             out: dict[str, float] = {}
-            for name, value in zip(header, last):
-                key = {"CmPitch": "Cm", "Cm": "Cm", "Cd": "Cd", "Cl": "Cl", "Cs": "Cs"}.get(name)
-                if key and _is_float(value):
-                    out[key] = float(value)
+            for k, name in enumerate(header):
+                key = names.get(name)
+                if not key:
+                    continue
+                vals = np.array([float(r[k]) for r in tail if k < len(r) and _is_float(r[k])])
+                if vals.size:
+                    out[key] = float(vals.mean())
+                    out[f"{key}_band"] = float(0.5 * (np.percentile(vals, 95) - np.percentile(vals, 5)))
             if out:
                 return out
         except OSError:
@@ -2025,6 +2038,11 @@ def load_openfoam_result(model: GeometryModel, layout: CaseLayout, settings: Cas
     final = {k: v[-1] for k, v in report.residuals.items() if v}
     if final and max(final.values()) > 1e-2:
         warnings.append("Residuals are still high — the solution may not be converged.")
+    cl_band, cd_band = co.get("Cl_band", 0.0), co.get("Cd_band", 0.0)
+    if cl_band > 0.01 or cd_band > 0.05 * max(abs(cd), 1e-9):
+        warnings.append(f"The forces still swing (unsteady wake): CL {cl:+.4f} ± {cl_band:.4f}, CD {cd:.4f} ± "
+                        f"{cd_band:.4f}, averaged over the last {AVERAGE_FRACTION:.0%} of the run. Run more "
+                        "iterations, or the transient solver for an unsteady wake.")
     return SolverResult(engine="OpenFOAM", conditions=cond, kpis=kpis,
                         field=FlowField(dataset=internal, freestream_ms=v_inf), surface=surface,
                         geometry_name=model.name, elapsed_s=report.elapsed_s, warnings=warnings,

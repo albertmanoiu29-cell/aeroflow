@@ -286,3 +286,19 @@ def test_internal_mesh_has_no_refinement_box_and_progress_is_parsed(tmp_path: Pa
     m = ofb._RE_SNAPPY_ITER.match("After refinement surface refinement iteration 1 : cells:773060  faces:2523048")
     assert m.group(1) == "surface refinement iteration 1" and m.group(2) == "773060"
     assert ofb._RE_SNAPPY_ITER.match("Morph iteration 4") and not ofb._RE_SNAPPY_ITER.match("Merging all points")
+
+
+def test_force_coefficients_are_averaged_over_the_end_of_the_run(tmp_path: Path) -> None:
+    from core import openfoam_bridge as ofb
+
+    d = tmp_path / "postProcessing" / "forceCoeffs" / "0"
+    d.mkdir(parents=True)
+    rows = ["# Time Cm Cd Cl Cl(f) Cl(r)"]
+    for i in range(1, 501):                       # CL swinging ±0.04 about zero, ending on a low swing
+        cl = 0.04 * np.sin(i * 0.7)
+        rows.append(f"{i} 0.0 {0.10 + 0.002 * np.cos(i)} {cl} 0 0")
+    rows[-1] = "500 0.0 0.1017 -0.0178 0 0"
+    (d / "forceCoeffs.dat").write_text("\n".join(rows) + "\n")
+    c = ofb.read_force_coefficients(tmp_path)
+    assert abs(c["Cl"]) < 0.01 and c["Cl_band"] > 0.03                  # the mean, not the last snapshot
+    assert c["Cd"] == pytest.approx(0.10, abs=0.002) and c["Cd_band"] < 0.003
