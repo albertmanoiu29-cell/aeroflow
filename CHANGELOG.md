@@ -3,12 +3,26 @@
 All notable changes to AeroFlow Studio. Versions follow [semantic versioning](https://semver.org/);
 download releases from the [Releases page](https://github.com/albertmanoiu29-cell/aeroflow/releases).
 
-## [2.6.2] - 2026-12-03
+## [2.6.2] - 2026-12-09
 
 ### Fixed
 - **Internal flow stuck in "snappyHexMesh: Refinement phase":** the external-flow refinement box was still active and refined the entire inside of the part (8× the cells per level, e.g. 107 000 → 773 000 cells for the venturi). It is off for internal flow: the venturi now meshes in about 30 s and a whole internal run (mesh, solve, results) takes about 3-4 minutes.
 - **OpenFOAM lift and drag were the last iteration only:** on parts with an unsteady wake (pods, fin roots, blunt tails) the steady solution keeps swinging, so a symmetric body at 0° could show, for example, −1.2 N of lift. The coefficients are now averaged over the last 30 % of the run, and a warning gives their spread (e.g. CL +0.010 ± 0.045) when they have not settled.
 - **No progress while meshing or solving:** the Flow type card and the status bar now show every stage, each refinement / snapping / layer iteration with the cell count, and the solver iterations, with a progress bar.
+- **External OpenFOAM accuracy and run time:**
+  - The wall function is now Spalding's law, which is valid at any y+. Snappy's layers put the wall cells at y+ ≈ 5-30, in the buffer layer, where the old k-based wall function is least accurate.
+  - The run starts from a potential-flow solution (potentialFoam), not from a uniform flow.
+  - A steady run stops on its own once CD and CL have settled over three 50-iteration windows. An oscillating wake never stops early: it runs to the end and gets the unsteady warning.
+  - Prism layers now extrude around sharp edges, where a quarter of the wall faces used to get none.
+
+### Added
+- **Model viewer:**
+  - The model is drawn in a light satin finish with crisp shading on sharp edges; the dark metallic look is gone.
+  - Display modes: shaded, shaded + edges, wireframe and X-ray.
+  - An orthographic projection.
+  - A dimensions box giving the length, width and height in your units.
+  - An open-edge check that shows mesh holes in red with a count.
+  - Camera views frame the model more tightly.
 
 ## [2.6.1] - 2026-12-04
 

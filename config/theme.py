@@ -944,6 +944,34 @@ def _d_grid(p: QPainter, c: QColor) -> None:
         p.drawLine(QPointF(4, v), QPointF(20, v))
 
 
+def _d_wireframe(p: QPainter, c: QColor) -> None:
+    """Display style: a cube with its hidden edges dashed."""
+    _stroke(p, c, 1.5)
+    p.drawPolygon(_poly([(12, 3), (20, 7.5), (20, 16.5), (12, 21), (4, 16.5), (4, 7.5)]))
+    p.drawLine(QPointF(12, 12), QPointF(20, 7.5))
+    p.drawLine(QPointF(12, 12), QPointF(4, 7.5))
+    pen = p.pen()
+    pen.setStyle(Qt.PenStyle.DashLine)
+    p.setPen(pen)
+    p.drawLine(QPointF(12, 12), QPointF(12, 21))
+
+
+def _d_ortho(p: QPainter, c: QColor) -> None:
+    """Orthographic projection: two parallel rays into a square."""
+    _stroke(p, c, 1.6)
+    p.drawRoundedRect(QRectF(12, 6, 9, 12), 1.5, 1.5)
+    p.drawLine(QPointF(3, 8), QPointF(12, 8))
+    p.drawLine(QPointF(3, 16), QPointF(12, 16))
+
+
+def _d_ruler(p: QPainter, c: QColor) -> None:
+    """Dimensions: a ruler with ticks."""
+    _stroke(p, c, 1.6)
+    p.drawRoundedRect(QRectF(3, 8, 18, 8), 1.5, 1.5)
+    for k, x in enumerate((6.5, 9.5, 12.5, 15.5, 18.5)):
+        p.drawLine(QPointF(x, 8), QPointF(x, 11 if k % 2 else 12.5))
+
+
 def _d_home(p: QPainter, c: QColor) -> None:
     _stroke(p, c)
     p.drawPolyline(_poly([(3.5, 11.5), (12, 4), (20.5, 11.5)]))
@@ -1140,7 +1168,7 @@ _ICON_DRAWERS: Final[dict[str, Drawer]] = {
     "waves": _d_waves, "airfoil": _d_airfoil, "wing": _d_wing, "calculator": _d_calculator, "book": _d_book,
     "history": _d_history, "sun": _d_sun, "moon": _d_moon, "sparkle": _d_sparkle, "propeller": _d_propeller,
     "bolt": _d_bolt, "external": _d_external, "layers": _d_layers, "keyboard": _d_keyboard,
-    "command": _d_command,
+    "command": _d_command, "wireframe": _d_wireframe, "ortho": _d_ortho, "ruler": _d_ruler,
 }
 
 

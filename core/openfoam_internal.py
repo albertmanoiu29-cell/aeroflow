@@ -331,8 +331,7 @@ def write_internal_case(model: GeometryModel, case: InternalCase, case_dir: Opti
     (d / "system/controlDict").write_text(ctrl, encoding="utf-8")
     if rotor_on or case.open_inlet:      # rotating machines: gentler SIMPLE relaxation (strong swirl, recirculation)
         fv = (d / "system/fvSolution").read_text(encoding="utf-8")
-        fv = re.sub(r"(fields\s*\{\s*p\s+)[0-9.]+;", r"\g<1>0.2;", fv)
-        fv = re.sub(r'(\b(?:U|k|omega|epsilon|nuTilda|"\.\*")\s+)0\.7;', r"\g<1>0.5;", fv)
+        fv = fv.replace(ofb._STEADY_RELAX, ofb.MACHINE_RELAX).replace("consistent      yes;", "consistent      no; ")
         (d / "system/fvSolution").write_text(fv, encoding="utf-8")
     if rotor_on:
         for rel, text in _rotor_files(case.rotor).items():

@@ -82,7 +82,8 @@ _SOURCE_SNIPPET: Final[str] = (
 _PROBE_SCRIPT: Final[str] = _SOURCE_SNIPPET + (
     'echo "AF_BASHRC=$AF_B"; echo "AF_PROJECT=$WM_PROJECT"; echo "AF_VERSION=$WM_PROJECT_VERSION"; '
     'for c in simpleFoam foamRun blockMesh snappyHexMesh surfaceFeatures surfaceFeatureExtract '
-    'foamToVTK decomposePar reconstructPar mpirun createZones topoSet checkMesh rhoSimpleFoam pimpleFoam; do '
+    'foamToVTK decomposePar reconstructPar mpirun createZones topoSet checkMesh rhoSimpleFoam pimpleFoam '
+    'potentialFoam; do '
     'command -v "$c" >/dev/null 2>&1 && echo "AF_HAS=$c"; done; true'
 )
 
@@ -461,8 +462,6 @@ def write_case(model: GeometryModel, settings: CaseSettings, case_dir: Optional[
         for f in ("k", "omega"):
             if f not in need:
                 files.pop(f"0/{f}", None)
-        if "k" not in need:                     # no k: Spalding's wall function works from the velocity alone
-            files["0/nut"] = files["0/nut"].replace("nutkWallFunction", "nutUSpaldingWallFunction")
         if settings.compressible:
             phys = _cmp_physical(atm.dynamic_viscosity)
             files.update({"constant/physicalProperties": phys, "constant/thermophysicalProperties": phys,
@@ -668,7 +667,8 @@ addLayersControls
     finalLayerThickness 0.4;
     minThickness        0.1;
     nGrow               0;
-    featureAngle        60;
+    featureAngle        130;                    // 60 left a quarter of the wall faces without layers
+    nRelaxedIter        20;
     slipFeatureAngle    30;
     nRelaxIter          3;
     nSmoothSurfaceNormals 1;
@@ -969,6 +969,7 @@ divSchemes
     div(phi,omega)  bounded Gauss upwind;
     div(phi,epsilon) bounded Gauss upwind;
     div(phi,nuTilda) bounded Gauss upwind;
+    div(div(phi,U)) Gauss linear;           // potentialFoam -writep
     div((nuEff*dev2(T(grad(U))))) Gauss linear;
     div((nuEff*dev(T(grad(U))))) Gauss linear;
 }
@@ -998,7 +999,7 @@ wallDist
 def _fv_solution(transient: bool = False) -> str:
     algorithm = """{
     nNonOrthogonalCorrectors 1;
-    consistent      no;
+    consistent      no;       // SIMPLEC (yes, U 0.9) diverged by iteration 20 on a snappy mesh (skew ~5)
     residualControl
     {
         p               %g;
@@ -1034,6 +1035,16 @@ def _fv_solution(transient: bool = False) -> str:
         $p;
         relTol          0;
     }}
+    Phi
+    {{
+        $p;
+        relTol          0.01;
+    }}
+}}
+
+potentialFlow             // potentialFoam: start the solver from an inviscid flow, not a uniform one
+{{
+    nNonOrthogonalCorrectors 3;
 }}
 
 SIMPLE
@@ -1060,9 +1071,19 @@ _STEADY_RELAX = """relaxationFactors
     equations
     {
         U               0.7;
-        k               0.7;
-        omega           0.7;
         ".*"            0.7;
+    }
+}"""
+# SIMPLE (consistent no) for rotating machines: strong swirl and recirculation need the gentle factors.
+MACHINE_RELAX = """relaxationFactors
+{
+    fields
+    {
+        p               0.2;
+    }
+    equations
+    {
+        ".*"            0.5;
     }
 }"""
 # Time-accurate PIMPLE: no under-relaxation (it would slow the physical time evolution).
@@ -1073,6 +1094,32 @@ _TRANSIENT_RELAX = """relaxationFactors
         ".*"            1;
     }
 }"""
+
+
+def forces_settled(hist: Sequence[tuple[float, float]], window: int = 50, tol: float = 0.005) -> bool:
+    """True when a steady run has reached its answer: the mean CD and CL of the last three windows agree
+    (CD within ``tol`` relative, CL within ``tol`` relative or 0.002) and neither still swings within the
+    last window. An oscillating wake never qualifies, so it runs to the end and gets the unsteady warning."""
+    if len(hist) < 3 * window:
+        return False
+    a = np.asarray(hist[-3 * window:], dtype=float).reshape(3, window, 2)
+    means, last = a.mean(axis=1), a[-1]
+    cd_tol = tol * max(abs(means[-1, 0]), 1e-9)
+    cl_tol = max(tol * abs(means[-1, 1]), 0.002)
+    return bool(np.ptp(means[:, 0]) <= cd_tol and np.ptp(means[:, 1]) <= cl_tol
+                and np.ptp(last[:, 0]) <= 4 * cd_tol and np.ptp(last[:, 1]) <= 4 * cl_tol)
+
+
+def _request_stop(case_dir: Path) -> bool:
+    """Ask the running solver to write and stop (``runTimeModifiable`` re-reads the controlDict)."""
+    path = Path(case_dir) / "system" / "controlDict"
+    try:
+        text = path.read_text(encoding="utf-8")
+        new = re.sub(r"^stopAt\s+\w+;", "stopAt          writeNow;", text, count=1, flags=re.M)
+        path.write_text(new, encoding="utf-8")
+        return new != text
+    except OSError:
+        return False
 
 
 def _decompose_dict(n: int) -> str:
@@ -1403,7 +1450,7 @@ boundaryField
     }}
     "body.*"
     {{
-        type            nutkWallFunction;
+        type            nutUSpaldingWallFunction;     // valid at any y+ (snappy layers land at y+ ~ 5-30)
         value           uniform 0;
     }}
 }}
@@ -1547,11 +1594,19 @@ class OpenFOAMRunner:
             tool = "createZones" if "createZones" in self.env.executables else "topoSet"
             stages.append(_Stage("Creating the rotor zone", tool, 0.01, "zones"))
         has_mpi = "mpirun" in self.env.executables and "decomposePar" in self.env.executables
-        if n_procs > 1 and has_mpi:
+        parallel = n_procs > 1 and has_mpi
+        potential = None
+        if not compressible and not mrf and "potentialFoam" in self.env.executables:
+            cmd = "potentialFoam -initialiseUBCs -writep"
+            potential = _Stage("Initialising with potential flow", f"mpirun -np {n_procs} {cmd} -parallel"
+                               if parallel else cmd, 0.02, "potentialFoam")
+        if parallel:
             stages.append(_Stage("Decomposing case", "decomposePar -force", 0.01, "decomposePar"))
+            stages += [potential] if potential else []
             stages.append(_Stage("Solving RANS k-ω SST", f"mpirun -np {n_procs} {solver} -parallel", 0.62, "solver"))
             stages.append(_Stage("Reconstructing", "reconstructPar -noZero" if transient else "reconstructPar -latestTime", 0.02, "reconstructPar"))
         else:
+            stages += [potential] if potential else []
             stages.append(_Stage("Solving RANS k-ω SST", solver, 0.64, "solver"))
         stages.append(_Stage("Converting results (foamToVTK)", "foamToVTK -noZero" if transient else
                              "foamToVTK -latestTime", 0.06, "foamToVTK"))
@@ -1598,6 +1653,10 @@ class OpenFOAMRunner:
                 self._on_log(f"  Mesh: {report.mesh_quality}")
                 done += stage.weight
                 continue                       # informative only: a few failed checks do not stop the run
+            if stage.log_name == "potentialFoam" and code != 0:
+                self._on_log("  Potential-flow start failed; the solver starts from the uniform flow.")
+                done += stage.weight
+                continue
             if code != 0:
                 hint = _failure_hint(stage.log_name, tail)
                 raise OpenFOAMError(f"{stage.name} failed (exit code {code}). {hint}\n--- last output ---\n{tail}")
@@ -1629,6 +1688,8 @@ class OpenFOAMRunner:
         tail: list[str] = []
         iteration = 0
         current: dict[str, float] = {}
+        hist: list[tuple[float, float]] = []          # (CD, CL) per iteration, for the early stop
+        got_coeff = stopping = False
         last_emit = 0.0
         log_path = case_dir / "logs" / f"log.{stage.log_name}"
         try:
@@ -1660,6 +1721,13 @@ class OpenFOAMRunner:
                                     iteration += 1
                                 frac = min(iteration / max(iterations, 1), 1.0)
                             report.iterations = iteration
+                            if got_coeff and not end_time and stage.log_name == "solver":
+                                hist.append((report.coefficients.get("Cd", 0.0), report.coefficients.get("Cl", 0.0)))
+                                got_coeff = False
+                                if len(hist) % 10 == 0 and not stopping and forces_settled(hist):
+                                    stopping = _request_stop(case_dir)
+                                    if stopping:
+                                        self._on_log(f"  Forces settled at iteration {iteration}: stopping early.")
                             now = time.monotonic()
                             if now - last_emit > 0.2:
                                 self._on_progress(base_progress + stage.weight * frac,
@@ -1681,6 +1749,7 @@ class OpenFOAMRunner:
                             if "CmPitch" in coeffs:
                                 coeffs["Cm"] = coeffs.pop("CmPitch")
                             report.coefficients.update(coeffs)
+                            got_coeff = True
                             self._on_coeff(iteration, dict(report.coefficients))
                     else:
                         if stage.log_name == "snappyHexMesh":

@@ -62,6 +62,15 @@ ACTOR_SLICES_3 = ("slice_x", "slice_y", "slice_z")
 ACTOR_PROBE, ACTOR_PROBE_B, ACTOR_PROBE_LINE = "probe_a", "probe_b", "probe_line"
 ACTOR_OIL = "oil_flow"
 ACTOR_USER_LINES = "user_streamlines"
+ACTOR_DIMS, ACTOR_DIM_LABELS, ACTOR_OPEN_EDGES = "dims_box", "dims_labels", "open_edges"
+DISPLAY_STYLES = ("shaded", "shaded + edges", "wireframe", "X-ray")
+
+
+def format_length(metres: float) -> str:
+    """A model dimension in the current unit system: millimetres (inches) below 1 m, metres (feet) above."""
+    if abs(metres) < 1.0:
+        return units.fmt_value(metres * 1000.0, "mm", 1)
+    return units.fmt_value(metres, "m", 3)
 #: Solid colours of the three isosurface kinds (they overlay the colour-mapped layers).
 ISO_COLORS = {IsoField.QCRITERION: "#5EEAD4", IsoField.LAMBDA2: "#F472B6", IsoField.SPEED: "#FBBF24", IsoField.WAKE: "#A78BFA"}
 # Scalar-bar titles must be unique per layer: PyVista keys bars by title, so two layers sharing a title
@@ -380,9 +389,17 @@ class CameraBar(QFrame):
 
     view_requested = Signal(str)
 
-    BUTTONS = (("iso", "iso", "Isometric view"), ("side", "side", "Side view (from the left wing)"),
-               ("top", "top", "Top view"), ("front", "front", "Front view (looking downstream)"),
-               ("reset", "reset", "Reset camera to fit the model"), ("screenshot", "camera", "Save 4K screenshot"))
+    # (key, icon, tooltip, checkable); None draws a separator
+    BUTTONS = (("iso", "iso", "Isometric view", False), ("side", "side", "Side view (from the left wing)", False),
+               ("top", "top", "Top view", False), ("front", "front", "Front view (looking downstream)", False),
+               None,
+               ("style", "wireframe", "Display: shaded (click: shaded + edges, wireframe, X-ray)", False),
+               ("ortho", "ortho", "Orthographic projection (true proportions, no perspective)", True),
+               ("dims", "ruler", "Show the model's dimensions", True),
+               ("edges", "warning", "Highlight open and non-manifold edges (mesh holes) in red", True),
+               None,
+               ("reset", "reset", "Reset camera to fit the model", False),
+               ("screenshot", "camera", "Save 4K screenshot", False))
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -391,15 +408,27 @@ class CameraBar(QFrame):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(10, 4, 10, 4)
         lay.setSpacing(2)
-        for key, icon, tip in self.BUTTONS:
+        self.buttons: dict[str, QToolButton] = {}
+        for entry in self.BUTTONS:
+            if entry is None:
+                sep = QFrame(self)
+                sep.setFixedSize(1, 20)
+                sep.setStyleSheet(f"background: {PALETTE.border_strong};")
+                lay.addSpacing(4)
+                lay.addWidget(sep)
+                lay.addSpacing(4)
+                continue
+            key, icon, tip, checkable = entry
             b = QToolButton(self)
             b.setProperty("role", "camera")
             b.setIcon(make_icon(icon, 20))
             b.setIconSize(QSize(20, 20))
             b.setToolTip(tip)
+            b.setCheckable(checkable)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, k=key: self.view_requested.emit(k))
             lay.addWidget(b)
+            self.buttons[key] = b
         self.adjustSize()
 
 
@@ -491,6 +520,9 @@ class CFDViewport(QWidget):
         self._sweep_timer.setInterval(70)
         self._sweep_timer.timeout.connect(self._sweep_step)
         self._sweep_dir = 1.0
+        self._style = 0                    # index into DISPLAY_STYLES
+        self._show_dims = False            # bounding box with the model's length, width and height
+        self._show_open_edges = False      # open / non-manifold edges in red
 
         self._rebuild_timer = QTimer(self)
         self._rebuild_timer.setSingleShot(True)
@@ -581,6 +613,7 @@ class CFDViewport(QWidget):
         self.clear_result(render=False, rebuild_geometry=False)
         self._apply_ssao(self.settings.ambient_occlusion)
         self._rebuild({"geometry", "floor", "seeds"})
+        self._build_overlays()
         if reset_camera:
             self.view("iso")
 
@@ -832,16 +865,20 @@ class CFDViewport(QWidget):
         self._geo_poly, self._geo_mode = None, None
         if mode is None:
             return
-        # Normals are computed once here, so add_mesh needs no smooth_shading pass of its own.
+        # Normals are computed once here, so add_mesh needs no smooth_shading pass of its own. The plain
+        # model splits them at sharp edges (crisp fins and trailing edges); the Cp surface keeps one normal
+        # per point because its pressures are recoloured in place, point for point.
         src = self._surface if mode == "cp" else self._mesh
-        poly = src.compute_normals(cell_normals=False, split_vertices=False, auto_orient_normals=False)
+        poly = src.compute_normals(cell_normals=False, split_vertices=mode != "cp", feature_angle=35.0,
+                                   auto_orient_normals=False)
+        sk = self._style_kwargs()
         if mode == "cp" and scalar == "dCp":
             d = np.asarray(poly.point_data["dCp"], dtype=float)
             m = float(np.percentile(np.abs(d[np.isfinite(d)]), 99.0)) if np.isfinite(d).any() else 1.0
             self.plotter.add_mesh(poly, name=ACTOR_GEOMETRY, scalars="dCp", cmap=CP_CMAP, clim=(-max(m, 1e-6), max(m, 1e-6)),
                                   smooth_shading=False, interpolation="phong", specular=0.35, specular_power=30,
                                   scalar_bar_args=self._bar_args(BAR_CP, 0) | {"title": "dCp (B-A)"},
-                                  reset_camera=False)
+                                  reset_camera=False, **sk)
             self._bar_titles["geometry_d"] = "dCp (B-A)"
         elif mode == "cp" and scalar != "Cp":
             vals = np.asarray(poly.point_data[scalar], dtype=float)
@@ -852,23 +889,59 @@ class CFDViewport(QWidget):
                                   smooth_shading=False, interpolation="phong", specular=0.35, specular_power=30,
                                   scalar_bar_args=self._bar_args(BAR_CF if scalar == "Cf" else BAR_YPLUS, 0)
                                   | {"fmt": "%.4f" if scalar == "Cf" else "%.0f"},
-                                  reset_camera=False)
+                                  reset_camera=False, **sk)
             self.status_message.emit(f"Body coloured by {SURFACE_LABELS[scalar]} (legend: top bar).")
         elif mode == "cp":
             cp = np.asarray(poly.point_data["Cp"])
             self.plotter.add_mesh(poly, name=ACTOR_GEOMETRY, scalars="Cp", cmap=CP_CMAP,
                                   clim=self._lock("Cp_surface", lambda: cp_clim(cp)),
                                   smooth_shading=False, interpolation="phong", specular=0.35, specular_power=30,
-                                  scalar_bar_args=self._bar_args(BAR_CP, 0), reset_camera=False)
+                                  scalar_bar_args=self._bar_args(BAR_CP, 0), reset_camera=False, **sk)
         else:
-            try:
-                self.plotter.add_mesh(poly, name=ACTOR_GEOMETRY, color="#C8D1DC", pbr=True, metallic=0.55,
-                                      roughness=0.32, smooth_shading=False, interpolation="pbr", reset_camera=False)
-            except Exception:   # PBR needs VTK >= 9; fall back to Phong
-                self.plotter.add_mesh(poly, name=ACTOR_GEOMETRY, color="#C8D1DC", specular=0.6,
-                                      specular_power=40, smooth_shading=False, interpolation="phong",
-                                      reset_camera=False)
+            # Satin light grey: the old metallic PBR had no environment to reflect and rendered dark and flat.
+            self.plotter.add_mesh(poly, name=ACTOR_GEOMETRY, color="#D3DAE3", ambient=0.12, diffuse=0.85,
+                                  specular=0.35, specular_power=28, smooth_shading=False, interpolation="phong",
+                                  reset_camera=False, **sk)
         self._geo_poly, self._geo_mode = poly, mode
+
+    def _style_kwargs(self) -> dict[str, Any]:
+        style = DISPLAY_STYLES[self._style]
+        if style == "shaded + edges":
+            return {"show_edges": True, "edge_color": "#2B3442", "line_width": 0.6}
+        if style == "wireframe":
+            return {"style": "wireframe", "line_width": 1.0}
+        if style == "X-ray":
+            return {"opacity": 0.28}
+        return {}
+
+    def _build_overlays(self) -> None:
+        """Dimension box and open-edge highlight (they depend on the model only)."""
+        for name in (ACTOR_DIMS, ACTOR_DIM_LABELS, ACTOR_OPEN_EDGES):
+            self._remove(name)
+        mesh = self._mesh
+        if mesh is None:
+            return
+        if self._show_dims:
+            b = np.asarray(mesh.bounds, dtype=float).reshape(3, 2)
+            self.plotter.add_mesh(pv.Box(bounds=b.ravel()).outline(), name=ACTOR_DIMS, color=PALETTE.cyan,
+                                  line_width=1.5, lighting=False, pickable=False, reset_camera=False)
+            lo, hi = b[:, 0], b[:, 1]
+            mid = 0.5 * (lo + hi)
+            pts = np.array([[mid[0], lo[1], lo[2]], [hi[0], mid[1], lo[2]], [hi[0], hi[1], mid[2]]])
+            labels = [f"{axis}  {format_length(hi[k] - lo[k])}" for k, axis in enumerate("XYZ")]
+            self.plotter.add_point_labels(pts, labels, name=ACTOR_DIM_LABELS, font_size=13, text_color="#E6F6FF",
+                                          shape_color=PALETTE.bg_deep, shape_opacity=0.75, point_size=0,
+                                          show_points=False, always_visible=True, reset_camera=False)
+        if self._show_open_edges:
+            edges = mesh.extract_feature_edges(boundary_edges=True, non_manifold_edges=True, feature_edges=False,
+                                               manifold_edges=False)
+            if edges.n_cells:
+                self.plotter.add_mesh(edges, name=ACTOR_OPEN_EDGES, color="#FF4D4F", line_width=3.5,
+                                      lighting=False, pickable=False, reset_camera=False)
+                self.status_message.emit(f"{edges.n_cells:,} open or non-manifold edges (red): "
+                                         "'Repair mesh' closes them before OpenFOAM.")
+            else:
+                self.status_message.emit("No open edges: the surface is closed (watertight).")
 
     def preview(self, kpis: AeroKPIs, cp_vertex: Optional[np.ndarray], label: str = "Preview") -> None:
         """Instant feedback while a slider is dragged: new KPIs and surface pressures, no volume rebuild."""
@@ -1607,7 +1680,39 @@ class CFDViewport(QWidget):
         if key == "screenshot":
             self.screenshot_requested.emit()   # the main window opens the save dialog
             return
-        self.view(key)
+        btn = self.camera_bar.buttons.get(key)
+        if key == "style":
+            self.set_display_style((self._style + 1) % len(DISPLAY_STYLES))
+        elif key == "ortho":
+            self.set_orthographic(btn.isChecked())
+        elif key == "dims":
+            self._show_dims = btn.isChecked()
+            self._build_overlays()
+            self.plotter.render()
+        elif key == "edges":
+            self._show_open_edges = btn.isChecked()
+            self._build_overlays()
+            self.plotter.render()
+        else:
+            self.view(key)
+
+    def set_display_style(self, index: int) -> None:
+        """Shaded, shaded + edges, wireframe or X-ray (see :data:`DISPLAY_STYLES`)."""
+        self._style = int(index) % len(DISPLAY_STYLES)
+        nxt = DISPLAY_STYLES[(self._style + 1) % len(DISPLAY_STYLES)]
+        self.camera_bar.buttons["style"].setToolTip(f"Display: {DISPLAY_STYLES[self._style]} (click: {nxt})")
+        self._geo_poly, self._geo_mode = None, None        # force a rebuild, not an in-place Cp recolour
+        self._rebuild({"geometry"})
+        self.status_message.emit(f"Display: {DISPLAY_STYLES[self._style]}")
+
+    def set_orthographic(self, on: bool) -> None:
+        """Parallel projection: true proportions, handy for side and top views."""
+        if on:
+            self.plotter.enable_parallel_projection()
+        else:
+            self.plotter.disable_parallel_projection()
+        self.camera_bar.buttons["ortho"].setChecked(on)
+        self.plotter.render()
 
     def view(self, key: str) -> None:
         """Apply a named camera preset: ``iso``, ``side``, ``top``, ``front`` or ``reset``."""
@@ -1625,6 +1730,7 @@ class CFDViewport(QWidget):
                 b = np.asarray(self._mesh.bounds, dtype=float)
                 pad = 0.15 * self._ref_length()
                 p.reset_camera(bounds=(b[0] - pad, b[1] + pad, b[2] - pad, b[3] + pad, b[4] - pad, b[5] + pad))
+                p.camera.zoom(1.3)        # the bounding sphere leaves the model small in the window
             else:
                 p.reset_camera()
             p.render()

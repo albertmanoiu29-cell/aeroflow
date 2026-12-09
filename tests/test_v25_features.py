@@ -151,6 +151,8 @@ def test_internal_case_files(tmp_path: Path) -> None:
     assert "flowRate" in (d / "system/controlDict").read_text()
     assert "nonRotatingPatches  (body_inlet body_outlet body_walls)" in (d / "constant/MRFProperties").read_text()
     assert np.all(np.asarray(layout.domain_max) - np.asarray(layout.domain_min) < 0.7)     # wraps the part only
+    fv = (d / "system/fvSolution").read_text()
+    assert "p               0.2;" in fv and "consistent      no;" in fv.split("SIMPLE")[1]   # machines: gentle SIMPLE
     off = oi.InternalCase(**{**case.__dict__, "rotor": oi.RotorZone((0, 0, 0), on=False)})
     layout2, _s, _e = oi.write_internal_case(m, off, tmp_path / "case2")
     assert not (layout2.case_dir / "constant/MRFProperties").exists()
@@ -302,3 +304,37 @@ def test_force_coefficients_are_averaged_over_the_end_of_the_run(tmp_path: Path)
     c = ofb.read_force_coefficients(tmp_path)
     assert abs(c["Cl"]) < 0.01 and c["Cl_band"] > 0.03                  # the mean, not the last snapshot
     assert c["Cd"] == pytest.approx(0.10, abs=0.002) and c["Cd_band"] < 0.003
+
+
+def test_external_case_uses_potential_start_and_spalding_walls(tmp_path: Path) -> None:
+    from config.settings import FlowConditions, GeometryPreset, GridQuality
+    from core import openfoam_bridge as ob
+    from core.geometry_manager import build_preset
+
+    m = build_preset(GeometryPreset.NACA_0012)
+    m = getattr(m, "model", m)
+    d = ob.write_case(m, ob.CaseSettings(conditions=FlowConditions(), quality=GridQuality.COARSE), tmp_path / "c").case_dir
+    fv = (d / "system/fvSolution").read_text()
+    assert "consistent      no;" in fv.split("SIMPLE")[1] and "potentialFlow" in fv and "Phi" in fv
+    sch = (d / "system/fvSchemes").read_text()
+    assert "div(div(phi,U))" in sch
+    assert "nutUSpaldingWallFunction" in (d / "0/nut").read_text()
+    env = ob.OpenFOAMEnvironment(mode=ob.ExecutionMode.WSL, executables=("foamRun", "potentialFoam", "mpirun",
+                                                                          "decomposePar"))
+    runner = ob.OpenFOAMRunner(env)
+    names = [s.log_name for s in runner._stages(4)]
+    assert names.index("decomposePar") < names.index("potentialFoam") < names.index("solver")
+    assert "potentialFoam" not in [s.log_name for s in runner._stages(4, compressible=True)]
+
+
+def test_steady_run_stops_once_the_forces_settle(tmp_path: Path) -> None:
+    from core import openfoam_bridge as ob
+
+    settling = [(0.1 + 0.02 * math.exp(-i / 30), 0.001 * math.exp(-i / 30)) for i in range(400)]
+    first = next(n for n in range(10, 400, 10) if ob.forces_settled(settling[:n]))
+    assert 150 <= first <= 300
+    swinging = [(0.1, 0.04 * math.sin(i / 15)) for i in range(500)]       # an oscillating wake never stops early
+    assert not any(ob.forces_settled(swinging[:n]) for n in range(10, 500, 10))
+    (tmp_path / "system").mkdir()
+    (tmp_path / "system/controlDict").write_text("stopAt          endTime;\nendTime 500;\n")
+    assert ob._request_stop(tmp_path) and "stopAt          writeNow;" in (tmp_path / "system/controlDict").read_text()
