@@ -3,6 +3,15 @@
 All notable changes to AeroFlow Studio. Versions follow [semantic versioning](https://semver.org/);
 download releases from the [Releases page](https://github.com/albertmanoiu29-cell/aeroflow/releases).
 
+## [2.6.3] - 2026-12-11
+
+### Added
+- **Centre of pressure**, in cm behind the nose, at the top of the wind tunnel for rockets, missiles, fuselages and drones. It is computed from the shape, so it works at 0° angle of attack:
+  - Barrowman's method: the body terms, plus the fins' root and tip chords, sweep and span measured from the model, with body interference.
+  - Slender-body theory for other shapes.
+  - Matches hand Barrowman calculations within 0.1 cm.
+  - Wings and closed bodies without fins show "—", because the method doesn't apply or there is no CP.
+
 ## [2.6.2] - 2026-12-09
 
 ### Fixed

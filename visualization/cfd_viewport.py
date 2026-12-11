@@ -42,6 +42,7 @@ from config.theme import SEQUENTIAL_CMAP
 from config.theme import (
     CFD_BACKGROUND_BOTTOM, CFD_BACKGROUND_TOP, PALETTE, hex_to_rgb01, make_icon, mono_font, set_property,
 )
+from core.centre_of_pressure import centre_of_pressure
 from core.geometry_manager import GeometryModel
 from core.results import AeroKPIs, SolverResult
 
@@ -313,7 +314,8 @@ class _MetricCard(QFrame):
 class KpiHud(QFrame):
     """Floating glassmorphic KPI panel shown at the top-left of the viewport."""
 
-    CAPTIONS = (("cl", "CL"), ("cd", "CD"), ("ld", "L/D"), ("lift", "LIFT  N"), ("drag", "DRAG  N"), ("re", "REYNOLDS"))
+    CAPTIONS = (("cl", "CL"), ("cd", "CD"), ("ld", "L/D"), ("lift", "LIFT  N"), ("drag", "DRAG  N"), ("re", "REYNOLDS"),
+                ("cp", "CP  cm FROM NOSE"))
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -327,10 +329,10 @@ class KpiHud(QFrame):
         for i, (key, cap) in enumerate(self.CAPTIONS):
             card = _MetricCard(cap, self)
             self.cards[key] = card
-            grid.addWidget(card, i // 3, i % 3)
+            grid.addWidget(card, i // 3, i % 3, 1, 3 if key == "cp" else 1)   # the CP caption is long
         self.engine = QLabel("")
         self.engine.setProperty("role", "muted")
-        grid.addWidget(self.engine, 2, 0, 1, 3)
+        grid.addWidget(self.engine, 3, 0, 1, 3)
         self.adjustSize()
 
     def show_internal(self, flow_ls: float, dp_pa: float, k_loss: float, v_in: float, v_out: float, re: float,
@@ -342,6 +344,13 @@ class KpiHud(QFrame):
             self.cards[key].set_caption(cap)
             self.cards[key].set_value(val)
         self.engine.setText(text)
+        self.cards["cp"].set_value("—")
+        self.adjustSize()
+
+    def set_cp(self, text: str, tip: str = "") -> None:
+        """Centre of pressure of the model (from its shape, so it does not change with the result)."""
+        self.cards["cp"].set_value(text)
+        self.cards["cp"].setToolTip(tip)
         self.adjustSize()
 
     def _external_captions(self) -> None:
@@ -352,8 +361,9 @@ class KpiHud(QFrame):
         """Show the KPIs of a result (``None`` clears the panel)."""
         self._external_captions()
         if kpis is None:
-            for c in self.cards.values():
-                c.set_value("—")
+            for k, c in self.cards.items():
+                if k != "cp":                     # the CP belongs to the shape, not to a result
+                    c.set_value("—")
             self.engine.setText("No solution yet — press Run")
             return
         stall = "warning" if kpis.stalled else None
@@ -614,8 +624,28 @@ class CFDViewport(QWidget):
         self._apply_ssao(self.settings.ambient_occlusion)
         self._rebuild({"geometry", "floor", "seeds"})
         self._build_overlays()
+        self._show_cp(model)
         if reset_camera:
             self.view("iso")
+
+    def _show_cp(self, model: Optional[GeometryModel]) -> None:
+        cp = None
+        if model is not None:
+            try:
+                cp = centre_of_pressure(model)
+            except Exception as exc:  # noqa: BLE001 - a CP estimate must never stop a model from loading
+                log.warning("Centre of pressure failed: %s", exc)
+        if cp is None:
+            self.hud.set_cp("—", "No centre of pressure for this shape: it is computed for slender bodies "
+                            "(rockets, missiles, fuselages, drones).\nA wing (wider than long) or a closed "
+                            "body without fins has none to show here." if model is not None else "")
+            return
+        how = f"Barrowman, {cp.fins} fins" if cp.fins else cp.method
+        self.hud.set_cp(f"{100 * cp.from_nose_m:.1f}",
+                        f"Centre of pressure {100 * cp.from_nose_m:.1f} cm behind the nose "
+                        f"(model length {100 * cp.length_m:.1f} cm; {how}; small angle of attack).\n"
+                        "Stable when the centre of gravity is ahead of it, ideally by 1-2 body diameters.\n"
+                        "The nose is the end facing the wind (-X): use 'Align nose → wind' first.")
 
     def clear_result(self, render: bool = True, rebuild_geometry: bool = True) -> None:
         """Remove all flow layers and forget the current result."""

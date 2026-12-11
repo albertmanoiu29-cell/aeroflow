@@ -338,3 +338,58 @@ def test_steady_run_stops_once_the_forces_settle(tmp_path: Path) -> None:
     (tmp_path / "system").mkdir()
     (tmp_path / "system/controlDict").write_text("stopAt          endTime;\nendTime 500;\n")
     assert ob._request_stop(tmp_path) and "stopAt          writeNow;" in (tmp_path / "system/controlDict").read_text()
+
+
+def _rocket(n_fins: int, roll_deg: float, cr: float, ct: float, s: float, sweep: float):
+    """Cone nose 0.15 m + body 0.6 m (radius 0.04 m) + trapezoidal fins at the tail, nose at -X."""
+    import trimesh
+
+    from core.geometry_manager import GeometryModel
+
+    rot = trimesh.transformations.rotation_matrix
+    r, ln, lb = 0.04, 0.15, 0.6
+    nose = trimesh.creation.cone(radius=r, height=ln, sections=64)
+    nose.apply_transform(rot(-math.pi / 2, [0, 1, 0]))
+    nose.apply_translation([ln - nose.bounds[1][0], 0, 0])
+    body = trimesh.creation.cylinder(radius=r, height=lb, sections=64)
+    body.apply_transform(rot(math.pi / 2, [0, 1, 0]))
+    body.apply_translation([ln + lb / 2, 0, 0])
+    parts, xle = [nose, body], ln + lb - cr
+    for k in range(n_fins):
+        v = np.array([[xle, 0, r], [xle + cr, 0, r], [xle + sweep + ct, 0, r + s], [xle + sweep, 0, r + s]])
+        fin = trimesh.Trimesh(np.r_[v + [0, -0.003, 0], v + [0, 0.003, 0]],
+                              [[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6], [0, 4, 5], [0, 5, 1], [1, 5, 6], [1, 6, 2],
+                               [2, 6, 7], [2, 7, 3], [3, 7, 4], [3, 4, 0]])
+        fin.apply_transform(rot(math.radians(roll_deg + 360 * k / n_fins), [1, 0, 0]))
+        parts.append(fin)
+    m = trimesh.util.concatenate(parts)
+    return GeometryModel(np.asarray(m.vertices), np.asarray(m.faces), "rocket", None, ("rocket",))
+
+
+@pytest.mark.parametrize("fins, roll, cr, ct, s, sweep, barrowman_cm", [
+    (4, 0, 0.10, 0.10, 0.08, 0.0, 57.4),        # hand Barrowman: nose CNa 2 at 2/3 L, fins with interference
+    (4, 45, 0.10, 0.10, 0.08, 0.0, 57.4),       # roll does not matter
+    (3, 0, 0.12, 0.05, 0.07, 0.06, 52.2),       # swept, tapered, odd fin count
+])
+def test_centre_of_pressure_matches_barrowman(fins, roll, cr, ct, s, sweep, barrowman_cm) -> None:
+    from core.centre_of_pressure import centre_of_pressure
+
+    c = centre_of_pressure(_rocket(fins, roll, cr, ct, s, sweep))
+    assert c is not None and c.method == "Barrowman" and c.fins == fins
+    assert 100 * c.from_nose_m == pytest.approx(barrowman_cm, abs=0.5)
+
+
+def test_centre_of_pressure_of_a_cone_and_where_there_is_none() -> None:
+    import trimesh
+
+    from config.settings import GeometryPreset
+    from core.centre_of_pressure import centre_of_pressure
+    from core.geometry_manager import GeometryModel, build_preset
+
+    cone = trimesh.creation.cone(radius=0.05, height=0.3, sections=64)
+    cone.apply_transform(trimesh.transformations.rotation_matrix(-math.pi / 2, [0, 1, 0]))   # apex upstream
+    c = centre_of_pressure(GeometryModel(np.asarray(cone.vertices), np.asarray(cone.faces), "cone", None, ("cone",)))
+    assert c.from_nose_m / c.length_m == pytest.approx(2 / 3, abs=0.01)                    # slender-body exact
+    for preset in (GeometryPreset.NACA_2412, GeometryPreset.SPHERE):        # a wing; a closed body (pure moment)
+        m = build_preset(preset)
+        assert centre_of_pressure(getattr(m, "model", m)) is None
