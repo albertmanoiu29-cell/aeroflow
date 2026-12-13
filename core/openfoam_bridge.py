@@ -2112,6 +2112,12 @@ def load_openfoam_result(model: GeometryModel, layout: CaseLayout, settings: Cas
         warnings.append(f"The forces still swing (unsteady wake): CL {cl:+.4f} ± {cl_band:.4f}, CD {cd:.4f} ± "
                         f"{cd_band:.4f}, averaged over the last {AVERAGE_FRACTION:.0%} of the run. Run more "
                         "iterations, or the transient solver for an unsteady wake.")
+    cp_cfd = None
+    if co and abs(cond.alpha_deg) >= 0.5:      # at 0° a symmetric body has no normal force to locate
+        from core.centre_of_pressure import cfd_centre_of_pressure
+        cp_cfd = cfd_centre_of_pressure([cond.alpha_deg], [cl], [cd], [cm], info.chord_m, info.moment_ref_point[0],
+                                        info.bounds_min[0], info.chord_m, [co.get("Cl_band", 0.0)],
+                                        [co.get("Cd_band", 0.0)], [co.get("Cm_band", 0.0)])
     return SolverResult(engine="OpenFOAM", conditions=cond, kpis=kpis,
                         field=FlowField(dataset=internal, freestream_ms=v_inf), surface=surface,
                         geometry_name=model.name, elapsed_s=report.elapsed_s, warnings=warnings,
@@ -2123,7 +2129,174 @@ def load_openfoam_result(model: GeometryModel, layout: CaseLayout, settings: Cas
                                                                    2.0 * rotor_zone(model)[4], v_inf,
                                                                    cond.atmosphere.density)
                                              if settings.mrf_rpm > 0.0 else None),
-                               "iterations": report.iterations, "vtk_file": str(path)})
+                               "iterations": report.iterations, "vtk_file": str(path),
+                               "centre_of_pressure": cp_cfd})
+
+
+def _rotation_to_x(d: np.ndarray) -> np.ndarray:
+    """Rotation matrix turning the unit vector ``d`` onto +X by the smallest angle (Rodrigues)."""
+    d = np.asarray(d, float) / max(float(np.linalg.norm(d)), 1e-12)
+    v, c = np.cross(d, [1.0, 0.0, 0.0]), float(d[0])
+    if np.linalg.norm(v) < 1e-9:
+        return np.eye(3) if c > 0 else np.diag([-1.0, -1.0, 1.0])     # already along ±X: keep +Z up
+    k = np.array([[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]])
+    return np.eye(3) + k + k @ k / (1.0 + c)
+
+
+def _external_forces(case_dir: Path, frac: float = AVERAGE_FRACTION) -> tuple[Optional[np.ndarray], list[str]]:
+    """Total force (N, case axes) summed over every ``forces`` function object of a case, each averaged
+    over the last ``frac`` of its rows, and the names summed. Reads OpenFOAM.org's ``force.dat``
+    (total, pressure, viscous columns) and the older ``forces.dat`` (pressure and viscous in brackets).
+    shortcut: function objects that cover the same patch are counted twice; fine for one object per part."""
+    root = Path(case_dir) / "postProcessing"
+    total, names = np.zeros(3), []
+    for d in sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:
+        files = sorted([f for f in d.rglob("*.dat") if f.name in ("force.dat", "forces.dat")],
+                       key=lambda p: p.stat().st_mtime)
+        if not files:
+            continue
+        lines = files[-1].read_text(encoding="utf-8", errors="replace").splitlines()
+        head = " ".join(ln for ln in lines if ln.startswith("#"))
+        rows = []
+        for ln in lines:
+            if ln.strip() and not ln.startswith("#"):
+                n = [float(x) for x in re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", ln)]
+                if len(n) >= 7:
+                    rows.append(n[1:4] if "total" in head else [a + b for a, b in zip(n[1:4], n[4:7])])
+        if rows:
+            total += np.mean(rows[-max(1, int(frac * len(rows))):], axis=0)
+            names.append(d.name)
+    return (total if names else None), names
+
+
+def load_external_case(case_dir: Path) -> tuple[GeometryModel, SolverResult]:
+    """Open the results of an OpenFOAM case that AeroFlow did not write (any axes, any patch names).
+
+    Reads the newest foamToVTK output, takes the freestream from ``0/U`` and turns everything (flow,
+    vectors, body) so the air runs along +X as everywhere else in AeroFlow. The body is every boundary
+    patch that does not touch the outer box of the domain. Drag and lift come from the case's ``forces``
+    function objects if it has any (drag along the flow, lift along the turned +Z).
+
+    Raises:
+        OpenFOAMError: no VTK output, no velocity field or no body patch.
+    """
+    import pyvista as pv
+
+    case_dir = Path(case_dir)
+    path = find_vtk_output(case_dir)
+    if path is None:
+        raise OpenFOAMError(f"{case_dir.name} has no results to show yet: there is no VTK folder. Run the "
+                            "simulation to the end, or run 'foamToVTK -latestTime' in the case.")
+    try:
+        data = pv.read(str(path))
+    except Exception as exc:
+        raise OpenFOAMError(f"Could not read {path.name}: {exc}") from exc
+    patches: list[Any] = []
+    if isinstance(data, pv.MultiBlock):                      # .vtm: internal mesh + boundary blocks
+        flat = [(data.get_block_name(i) or "", data[i]) for i in range(data.n_blocks) if data[i] is not None]
+        blocks: list[tuple[str, Any]] = []
+        while flat:
+            name, blk = flat.pop(0)
+            if isinstance(blk, pv.MultiBlock):
+                flat += [(blk.get_block_name(i) or "", blk[i]) for i in range(blk.n_blocks) if blk[i] is not None]
+            else:
+                blocks.append((name, blk))
+        internal = next((b for n, b in blocks if "internal" in n.lower()), blocks[0][1] if blocks else None)
+        patches = [b for n, b in blocks if b is not internal]
+    else:                                                     # legacy .vtk: one folder per patch beside it
+        internal = data
+        stamp = path.stem.rsplit("_", 1)[-1]
+        for sub in sorted(p for p in path.parent.iterdir() if p.is_dir()):
+            for f in sub.rglob(f"*_{stamp}.vtk"):
+                try:
+                    patches.append(pv.read(str(f)))
+                except Exception:
+                    log.warning("Could not read the patch file %s", f)
+    if internal is None or internal.n_points == 0:
+        raise OpenFOAMError("The result contains no volume mesh.")
+    if "U" not in internal.point_data and "U" in internal.cell_data:
+        internal = internal.cell_data_to_point_data()
+    if "U" not in internal.point_data:
+        raise OpenFOAMError("The result has no velocity field 'U'.")
+
+    u_inf = None
+    u_file = case_dir / "0" / "U"
+    if u_file.is_file():
+        m = re.search(r"internalField\s+uniform\s+\(([^)]*)\)", u_file.read_text(encoding="utf-8", errors="replace"))
+        if m:
+            u_inf = np.array([float(x) for x in m.group(1).split()[:3]])
+    if u_inf is None or np.linalg.norm(u_inf) < 1e-9:        # started from rest: the bulk flow direction
+        u_inf = np.asarray(internal.point_data["U"], float).mean(axis=0)
+    v_inf = float(np.linalg.norm(u_inf))
+    if v_inf < 1e-9:
+        raise OpenFOAMError("The flow in this case is at rest; there is no freestream to show.")
+    rot = _rotation_to_x(u_inf)
+    m4 = np.eye(4)
+    m4[:3, :3] = rot
+
+    lo, hi = np.asarray(internal.bounds[0::2]), np.asarray(internal.bounds[1::2])
+    tol = 1e-6 * float(np.linalg.norm(hi - lo))
+    body = [b for b in patches if b.n_points and (np.asarray(b.bounds[0::2]) > lo + tol).all()
+            and (np.asarray(b.bounds[1::2]) < hi - tol).all()]
+    if not body:
+        raise OpenFOAMError("No body was found: every boundary of this case touches the outer box of the domain.")
+    internal = internal.transform(m4, transform_all_input_vectors=True, inplace=False)
+    merged = (body[0] if len(body) == 1 else pv.merge(body)).transform(m4, transform_all_input_vectors=True,
+                                                                         inplace=False)
+    surface = _surface_from_block(merged)
+    if surface is None:
+        raise OpenFOAMError("The body surface could not be read from the result.")
+
+    vel = np.asarray(internal.point_data["U"], dtype=np.float32)
+    internal.point_data["velocity"] = vel
+    internal.point_data["speed"] = np.linalg.norm(vel, axis=1).astype(np.float32)
+    p = np.asarray(internal.point_data["p"], dtype=np.float32) if "p" in internal.point_data else \
+        np.zeros(internal.n_points, np.float32)
+    cond, _ = validate_flow_conditions(FlowConditions(velocity_ms=v_inf))
+    rho = cond.atmosphere.density
+    # Incompressible solvers write kinematic gauge pressure (p/rho, around 0); compressible ones absolute Pa.
+    absolute = float(np.median(np.abs(p))) > 5e4
+    p_ref = float(np.median(p)) if absolute else 0.0      # shortcut: far-field ~ median, exact for a large domain
+    q_p = 0.5 * (rho if absolute else 1.0) * v_inf * v_inf
+    internal.point_data["Cp"] = ((p - p_ref) / q_p).astype(np.float32)
+    internal.set_active_vectors("velocity")
+    extra_s = {"yPlus": surface.extra["yPlus"]} if "yPlus" in surface.extra else {}
+    if "wss" in surface.extra:
+        extra_s["Cf"] = (surface.extra["wss"] / q_p).astype(np.float32)
+    surface = SurfaceField(surface.vertices, surface.faces, ((surface.cp - p_ref) / q_p).astype(np.float32), extra_s)
+
+    model = GeometryModel(surface.vertices, surface.faces, name=case_dir.name, source=None,
+                          history=(f"OpenFOAM case {case_dir}",))
+    info = model.info
+    q = 0.5 * rho * v_inf * v_inf
+    area = max(info.reference_area_m2, 1e-12)
+    warnings: list[str] = []
+    force, names = _external_forces(case_dir)
+    drag = lift = 0.0
+    if force is not None:
+        f = rot @ force
+        drag, lift = float(f[0]), float(f[2])
+        warnings.append(f"Drag {drag:.3f} N and lift {lift:.3f} N from the case's force output "
+                        f"({' + '.join(names)}), averaged over the last {AVERAGE_FRACTION:.0%} of the run.")
+    else:
+        warnings.append("This case has no 'forces' output: the flow is shown, CL and CD are not available.")
+    if not np.allclose(rot, np.eye(3)):
+        warnings.append("The case was turned so the air flows along +X, as everywhere in AeroFlow "
+                        f"(the case's flow direction was ({u_inf[0]:.3g} {u_inf[1]:.3g} {u_inf[2]:.3g}) m/s).")
+    kpis = AeroKPIs(
+        alpha_deg=0.0, beta_deg=0.0, velocity_ms=v_inf, cl=lift / (q * area), cd=drag / (q * area), cm=0.0,
+        cd_pressure=drag / (q * area), lift_n=lift, drag_n=drag, dynamic_pressure_pa=q,
+        stagnation_pressure_pa=cond.atmosphere.pressure_pa + q, static_pressure_pa=cond.atmosphere.pressure_pa,
+        max_velocity_ms=float(internal.point_data["speed"].max()),
+        cp_min=float(surface.cp.min()), cp_max=float(surface.cp.max()),
+        reynolds=reynolds_number(rho, v_inf, info.chord_m, cond.atmosphere.dynamic_viscosity), mach=cond.mach,
+        ref_area_m2=info.reference_area_m2, ref_length_m=info.chord_m, aspect_ratio=info.aspect_ratio)
+    result = SolverResult(engine="OpenFOAM", conditions=cond, kpis=kpis,
+                          field=FlowField(dataset=internal, freestream_ms=v_inf), surface=surface,
+                          geometry_name=model.name, warnings=warnings,
+                          extra={"case_dir": str(case_dir), "vtk_file": str(path), "external": True,
+                                 "rotation": rot.tolist(), "cells": int(internal.n_cells)})
+    return model, result
 
 
 def run_openfoam_polar(model: GeometryModel, settings: CaseSettings, env: OpenFOAMEnvironment,

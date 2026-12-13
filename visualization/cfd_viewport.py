@@ -42,7 +42,7 @@ from config.theme import SEQUENTIAL_CMAP
 from config.theme import (
     CFD_BACKGROUND_BOTTOM, CFD_BACKGROUND_TOP, PALETTE, hex_to_rgb01, make_icon, mono_font, set_property,
 )
-from core.centre_of_pressure import centre_of_pressure
+from core.centre_of_pressure import CentreOfPressure, centre_of_pressure
 from core.geometry_manager import GeometryModel
 from core.results import AeroKPIs, SolverResult
 
@@ -348,7 +348,7 @@ class KpiHud(QFrame):
         self.adjustSize()
 
     def set_cp(self, text: str, tip: str = "") -> None:
-        """Centre of pressure of the model (from its shape, so it does not change with the result)."""
+        """Centre of pressure: the shape estimate, or the value located from OpenFOAM forces."""
         self.cards["cp"].set_value(text)
         self.cards["cp"].setToolTip(tip)
         self.adjustSize()
@@ -635,17 +635,40 @@ class CFDViewport(QWidget):
                 cp = centre_of_pressure(model)
             except Exception as exc:  # noqa: BLE001 - a CP estimate must never stop a model from loading
                 log.warning("Centre of pressure failed: %s", exc)
+        self._shape_cp, self._has_model = cp, model is not None
+        self._show_shape_cp()
+
+    def _show_shape_cp(self) -> None:
+        cp = getattr(self, "_shape_cp", None)
         if cp is None:
             self.hud.set_cp("—", "No centre of pressure for this shape: it is computed for slender bodies "
                             "(rockets, missiles, fuselages, drones).\nA wing (wider than long) or a closed "
-                            "body without fins has none to show here." if model is not None else "")
+                            "body without fins has none to show here.\nAn OpenFOAM run at 2-4° angle of "
+                            "attack locates it from the computed forces." if getattr(self, "_has_model", False)
+                            else "")
             return
         how = f"Barrowman, {cp.fins} fins" if cp.fins else cp.method
         self.hud.set_cp(f"{100 * cp.from_nose_m:.1f}",
                         f"Centre of pressure {100 * cp.from_nose_m:.1f} cm behind the nose "
                         f"(model length {100 * cp.length_m:.1f} cm; {how}; small angle of attack).\n"
                         "Stable when the centre of gravity is ahead of it, ideally by 1-2 body diameters.\n"
-                        "The nose is the end facing the wind (-X): use 'Align nose → wind' first.")
+                        "The nose is the end facing the wind (-X): use 'Align nose → wind' first.\n"
+                        "For a measured value run OpenFOAM at 2-4° angle of attack, or an OpenFOAM polar.")
+
+    def show_cfd_cp(self, cp: Optional[CentreOfPressure]) -> None:
+        """Show the centre of pressure located from OpenFOAM forces (replaces the shape estimate)."""
+        if cp is None:
+            return
+        shape = getattr(self, "_shape_cp", None)
+        vs = (f"\nShape estimate ({'Barrowman' if shape.fins else shape.method}): "
+              f"{100 * shape.from_nose_m:.1f} cm." if shape is not None else "")
+        pm = f" ± {100 * cp.spread_m:.1f}" if cp.spread_m >= 0.0005 else ""
+        self.hud.set_cp(f"{100 * cp.from_nose_m:.1f}",
+                        f"Centre of pressure {100 * cp.from_nose_m:.1f}{pm} cm behind the nose, located from the "
+                        f"OpenFOAM normal force and pitching moment ({cp.method}; model length "
+                        f"{100 * cp.length_m:.1f} cm).{vs}\n"
+                        "± comes from how much the forces still moved over the averaging window.\n"
+                        "Stable when the centre of gravity is ahead of it, ideally by 1-2 body diameters.")
 
     def clear_result(self, render: bool = True, rebuild_geometry: bool = True) -> None:
         """Remove all flow layers and forget the current result."""
@@ -681,6 +704,11 @@ class CFDViewport(QWidget):
             self._dataset = None
         self._surface = result.surface.to_pyvista() if result.surface is not None else None
         self.hud.update_kpis(result.kpis, result.engine)
+        cfd_cp = (result.extra or {}).get("centre_of_pressure")
+        if cfd_cp is not None:
+            self.show_cfd_cp(cfd_cp)
+        else:
+            self._show_shape_cp()
         self._rebuild({"geometry", "streamlines", "particles", "slice", "seeds", "iso", "volume", "oilflow",
                        "userlines"})
 

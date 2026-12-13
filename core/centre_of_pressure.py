@@ -14,13 +14,17 @@ The model is sliced across its length (the nose is upstream, at -X).
   their load into the wake.
 
 Checked against hand Barrowman calculations in the tests.
+
+After an OpenFOAM run at an angle of attack (or an OpenFOAM polar), :func:`cfd_centre_of_pressure` locates the
+CP from the computed normal force and pitching moment instead, which also captures what the shape methods
+cannot: pods, wing-body interference, thick fins, flow separation.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Sequence
 
 import numpy as np
 
@@ -34,8 +38,53 @@ class CentreOfPressure:
     x_m: float                   # model X coordinate of the CP
     from_nose_m: float           # distance behind the nose (the most upstream point)
     length_m: float              # body length along X
-    method: str                  # "Barrowman" or "slender-body"
+    method: str                  # "Barrowman", "slender-body" or "OpenFOAM"
     fins: int = 0                # fins found (Barrowman)
+    spread_m: float = 0.0        # OpenFOAM: uncertainty from the force spread over the averaging window (±)
+
+
+def cfd_centre_of_pressure(alpha_deg: Sequence[float], cl: Sequence[float], cd: Sequence[float],
+                           cm: Sequence[float], ref_length_m: float, moment_ref_x: float, nose_x: float,
+                           length_m: float, cl_band: Sequence[float] = (), cd_band: Sequence[float] = (),
+                           cm_band: Sequence[float] = ()) -> Optional[CentreOfPressure]:
+    """CP from OpenFOAM forces: where the normal force acts, measured rather than estimated from the shape.
+
+    The normal force (perpendicular to the body axis X) is ``CN = CL cos α + CD sin α`` and the pitching moment
+    ``Cm`` is about ``moment_ref_x``, so the CP sits at ``x_ref - Cm L / CN``. With two or more angles the slope
+    ``dCm/dCN`` over the attached-flow points (|α| <= 8°) is used: the stability CP (neutral point), which also
+    cancels any lift or moment the body has at 0° (camber, mesh asymmetry). A single run needs |α| >= 0.5°.
+    ``None`` when the normal force is too small to locate. The bands (half-spread of each coefficient over
+    the averaging window) give ``spread_m``."""
+    a = np.radians(np.asarray(alpha_deg, dtype=float))
+    cl_, cd_, cm_ = (np.asarray(v, dtype=float) for v in (cl, cd, cm))
+    if not (len(a) == len(cl_) == len(cd_) == len(cm_)) or not len(a) or length_m <= 0.0:
+        return None
+    cn = cl_ * np.cos(a) + cd_ * np.sin(a)
+
+    def band(vals: Sequence[float]) -> np.ndarray:
+        b = np.asarray(vals, dtype=float)
+        return b if b.shape == a.shape else np.zeros_like(a)
+
+    d_cn = np.hypot(np.cos(a) * band(cl_band), np.sin(a) * band(cd_band))
+    d_cm = band(cm_band)
+    use = np.abs(np.degrees(a)) <= 8.0
+    if use.sum() < 2:
+        use = np.ones_like(a, dtype=bool)
+    if use.sum() >= 2 and np.ptp(cn[use]) > 1e-4:
+        slope, _ = np.polyfit(cn[use], cm_[use], 1)                     # dCm/dCN
+        span = np.ptp(cn[use])
+        d_slope = float(np.sqrt(np.sum(d_cm[use] ** 2 + (slope * d_cn[use]) ** 2)) / span)
+        method = f"OpenFOAM, {int(use.sum())} angles"
+    else:
+        k = int(np.argmax(np.abs(np.where(use, a, 0.0))))
+        if abs(np.degrees(a[k])) < 0.5 or abs(cn[k]) < 1e-4:
+            return None
+        slope = cm_[k] / cn[k]
+        d_slope = float(np.hypot(d_cm[k] / cn[k], cm_[k] * d_cn[k] / cn[k] ** 2))
+        method = f"OpenFOAM, α {np.degrees(a[k]):g}°"
+    x = moment_ref_x - float(slope) * ref_length_m
+    return CentreOfPressure(x_m=x, from_nose_m=x - nose_x, length_m=length_m, method=method,
+                            spread_m=d_slope * ref_length_m)
 
 
 def _slice(tri: np.ndarray, x: float, centre: np.ndarray, xmin: Optional[np.ndarray] = None,

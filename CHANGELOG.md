@@ -3,6 +3,18 @@
 All notable changes to AeroFlow Studio. Versions follow [semantic versioning](https://semver.org/);
 download releases from the [Releases page](https://github.com/albertmanoiu29-cell/aeroflow/releases).
 
+## [2.6.4] - 2026-12-13
+
+### Added
+- **Centre of pressure from OpenFOAM forces:** after an OpenFOAM run at an angle of attack, the CP at the top of the wind tunnel is located from the computed normal force and pitching moment, which covers pods, thick fins and separation that the shape estimate can't. It replaces the Barrowman estimate and shows a ± from how much the forces still moved; the tooltip shows the shape estimate for comparison.
+  - The normal force includes the drag component, CN = CL cos α + CD sin α. For rockets this differs from lift by about the drag coefficient.
+  - An OpenFOAM polar uses the slope dCm/dCN over the attached points (|α| ≤ 8°): this is the stability CP, and it cancels any moment the body has at 0°.
+  - A single run needs |α| ≥ 0.5°; at 0° the shape estimate stays.
+- **File ▸ Open OpenFOAM results…:** shows the flow of any finished OpenFOAM case folder, including ones AeroFlow did not set up, with the usual streamlines, slices and surface pressure.
+  - The case is turned so the air runs along +X (the freestream comes from `0/U`). The body is every boundary that doesn't touch the outer box.
+  - Drag and lift come from the case's `forces` output, averaged over the last 30 % of the run.
+  - Opened cases are not added to the Instant-vs-OpenFOAM calibration.
+
 ## [2.6.3] - 2026-12-11
 
 ### Added

@@ -55,7 +55,7 @@ from ui.toast import ToastManager
 from ui.updates_ui import UpdateChecker, UpdateDialog
 from ui.workers import (
     DetectOpenFOAMWorker, GridCheckWorker, InstantSolveWorker, LoadGeometryWorker, OpenFOAMPolarWorker, OpenFOAMWorker,
-    PolarSweepWorker, RepairWorker, SweepRequest, TaskManager,
+    OpenCaseWorker, PolarSweepWorker, RepairWorker, SweepRequest, TaskManager,
 )
 from utils.logger import ConsoleLogWidget, get_logger
 from utils.sysinfo import system_report
@@ -73,7 +73,7 @@ MODES: tuple[AppMode, ...] = (AppMode.CFD, AppMode.POLAR, AppMode.LIVE)
 #: Worker types that "Abort" (Esc) may cancel. OpenFOAM *detection* is deliberately excluded, so an
 #: abort never leaves the engine pill stuck on "detecting…".
 _ABORTABLE = (InstantSolveWorker, PolarSweepWorker, OpenFOAMWorker, OpenFOAMPolarWorker, GridCheckWorker,
-              LoadGeometryWorker, RepairWorker)
+              LoadGeometryWorker, OpenCaseWorker, RepairWorker)
 
 _SETTINGS_VERSION = 5         # bump when the dock layout changes so stale layouts are ignored
 
@@ -469,6 +469,9 @@ class MainWindow(QMainWindow):
           "Start from a ready-made design: light aircraft, sailplane, model rocket, drone, wind turbine")
         m_file.addSeparator()
         a(m_file, "Import geometry…", self.import_dialog, "Ctrl+O", "Load an STL / OBJ / PLY / OFF / VTK mesh")
+        a(m_file, "Open OpenFOAM results…", self.open_case_dialog, "",
+          "Show the flow of a finished OpenFOAM case folder (one AeroFlow did not set up, too): streamlines, "
+          "slices, surface pressure")
         self.m_recent = m_file.addMenu("Open recent")
         self.m_recent.aboutToShow.connect(self._fill_recent_menu)
         m_file.addSeparator()
@@ -1189,6 +1192,26 @@ class MainWindow(QMainWindow):
                          on_error=lambda m, tb: self._error("Import failed", m), on_progress=self._progress,
                          on_finished=self._progress_done)
 
+    def open_case_dialog(self) -> None:
+        """Pick an OpenFOAM case folder and show its results."""
+        path = QFileDialog.getExistingDirectory(self, "Open OpenFOAM results (the case folder)", str(Path.home()))
+        if not path:
+            return
+        if self.mode != AppMode.CFD:
+            self._set_mode(AppMode.CFD)
+        log.info("Opening the OpenFOAM results in %s …", path)
+        self.tasks.start(OpenCaseWorker(path), on_result=self._on_case_opened,
+                         on_error=lambda m, tb: self._error("Could not open the results", m),
+                         on_progress=self._progress, on_finished=self._progress_done)
+
+    def _on_case_opened(self, out: tuple) -> None:
+        model, result = out
+        self.geometry_mgr.set_model(model, keep_undo=True)
+        self._model_changed(reset_camera=True, auto_solve=False)
+        self._on_result(result, model)
+        log.success("Opened %s: %d cells, %.1f m/s", model.name, result.extra.get("cells", 0),
+                    result.kpis.velocity_ms)
+
     def _on_loaded(self, res: LoadResult) -> None:
         model = res.model
         if model.source is not None:
@@ -1496,7 +1519,8 @@ class MainWindow(QMainWindow):
         c = result.conditions
         from core import calibration
 
-        if result.engine == "OpenFOAM" and not (result.extra and result.extra.get("transient")):
+        if result.engine == "OpenFOAM" and not (result.extra and (result.extra.get("transient")
+                                                                   or result.extra.get("external"))):
             calibration.record_async(model, c, k.cl, k.cd)       # Instant vs OpenFOAM pairs, for the band
         cal_note = ""
         if result.engine == "Instant Aero Engine":
@@ -1848,6 +1872,15 @@ class MainWindow(QMainWindow):
                                          + ("" if stab is None else "\n" + stab.summary().replace(" · ", "\n")))
         if stab is not None:
             log.info("Stability: %s", stab.summary())
+        if polar.engine == "OpenFOAM":       # the CP from the computed forces, more accurate than the shape estimate
+            from core.centre_of_pressure import cfd_centre_of_pressure
+            info = model.info
+            cp = cfd_centre_of_pressure(polar.alpha_deg, polar.cl, polar.cd, polar.cm, polar.ref_length_m,
+                                        polar.moment_ref[0], info.bounds_min[0], info.chord_m)
+            if cp is not None:
+                self.cfd_view.show_cfd_cp(cp)
+                log.info("Centre of pressure from the OpenFOAM polar: %.1f cm behind the nose (%s)",
+                         100 * cp.from_nose_m, cp.method)
         log.success("Polar complete: %s", summary)
         self.notify(f"Polar complete — CL,max {polar.cl_max:.2f}, best L/D {polar.ld_max:.1f}", "success")
         self._status(f"Polar complete ({len(polar.alpha_deg)} points).")

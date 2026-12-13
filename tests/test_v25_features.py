@@ -393,3 +393,69 @@ def test_centre_of_pressure_of_a_cone_and_where_there_is_none() -> None:
     for preset in (GeometryPreset.NACA_2412, GeometryPreset.SPHERE):        # a wing; a closed body (pure moment)
         m = build_preset(preset)
         assert centre_of_pressure(getattr(m, "model", m)) is None
+
+
+def test_centre_of_pressure_from_openfoam_forces():
+    """CP located from the computed normal force and pitching moment: a sweep uses the slope dCm/dCN over the
+    attached points (cancelling a moment at 0° and ignoring stall), a single angle the ratio; none at 0°."""
+    from core.centre_of_pressure import cfd_centre_of_pressure
+
+    length, x_ref, x_nose, x_cp = 0.5, -0.125, -0.25, 0.08
+    alphas = np.array([-4.0, -2.0, 0.0, 2.0, 4.0, 12.0])
+    a = np.radians(alphas)
+    cn = 0.15 * alphas
+    cd = 0.4 + 0.001 * alphas ** 2
+    cl = (cn - cd * np.sin(a)) / np.cos(a)                     # CN = CL cos a + CD sin a
+    cm = -(x_cp - x_ref) * cn / length
+    sweep = cm + 0.01                                          # a constant moment (camber) cancels in the slope
+    sweep[-1] += 0.5                                           # a stalled point beyond 8° is left out
+    cp = cfd_centre_of_pressure(alphas, cl, cd, sweep, length, x_ref, x_nose, length)
+    assert cp.x_m == pytest.approx(x_cp, abs=1e-9) and cp.from_nose_m == pytest.approx(x_cp - x_nose, abs=1e-9)
+    one = cfd_centre_of_pressure([4.0], [cl[4]], [cd[4]], [cm[4]], length, x_ref, x_nose, length,
+                                 [0.01], [0.0], [0.002])
+    assert one.x_m == pytest.approx(x_cp, abs=1e-9) and one.spread_m > 0.0
+    assert cfd_centre_of_pressure([0.0], [0.0], [0.4], [0.0], length, x_ref, x_nose, length) is None
+
+
+def test_open_external_openfoam_case(tmp_path: Path) -> None:
+    """A case AeroFlow did not write (flow along +Y, any patch names) opens turned so the air runs along +X,
+    with the body found from the patches and drag from its 'forces' output."""
+    pv = pytest.importorskip("pyvista")
+    from core.openfoam_bridge import load_external_case
+
+    case = tmp_path / "drone"
+    (case / "0").mkdir(parents=True)
+    (case / "0" / "U").write_text("internalField   uniform (0 10 0);\n")
+    vtk = case / "VTK"
+    (vtk / "body").mkdir(parents=True)
+    (vtk / "inlet").mkdir()
+    grid = pv.ImageData(dimensions=(11, 21, 11), spacing=(0.1, 0.1, 0.1), origin=(-0.5, -0.5, -0.5))
+    grid = grid.cast_to_structured_grid().cast_to_unstructured_grid()      # hexahedra, as foamToVTK writes
+    grid.point_data["U"] = np.tile([0.0, 10.0, 0.0], (grid.n_points, 1))
+    grid.point_data["p"] = np.zeros(grid.n_points)
+    grid.save(vtk / "drone_10.vtk", binary=True)
+    body = pv.Sphere(radius=0.1, center=(0.0, 0.5, 0.0))
+    body.point_data["p"] = np.full(body.n_points, 25.0)                       # kinematic: Cp = 25 / 50 = 0.5
+    body.save(vtk / "body" / "body_10.vtk", binary=True)
+    inlet = pv.Plane(center=(0.0, -0.5, 0.0), direction=(0, 1, 0), i_size=1.0, j_size=1.0)
+    inlet.point_data["p"] = np.zeros(inlet.n_points)
+    inlet.save(vtk / "inlet" / "inlet_10.vtk", binary=True)
+    forces = case / "postProcessing" / "forcesBody" / "0"
+    forces.mkdir(parents=True)
+    rows = [f"{i} ((0 2 0.1) (0 0.5 0)) ((0 0 0) (0 0 0))" for i in range(1, 11)]
+    (forces / "forces.dat").write_text("# Time forces(pressure viscous) moments(pressure viscous)\n" + "\n".join(rows))
+
+    model, res = load_external_case(case)
+    assert res.kpis.velocity_ms == pytest.approx(10.0)
+    u = np.asarray(res.field.dataset.point_data["velocity"])
+    assert np.allclose(u, [10.0, 0.0, 0.0], atol=1e-4)                       # turned onto +X
+    c = model.vertices.mean(axis=0)
+    assert np.allclose(c, [0.5, 0.0, 0.0], atol=0.01)                         # body only (no inlet), turned too
+    assert res.surface is not None and np.allclose(res.surface.cp, 0.5, atol=1e-4)
+    assert res.kpis.drag_n == pytest.approx(2.5) and res.kpis.lift_n == pytest.approx(0.1)
+    assert res.extra["external"]
+    line = res.field.dataset.streamlines_from_source(pv.PolyData(np.array([[-0.3, 0.2, 0.0]])), vectors="velocity",
+                                                     max_length=1.0)
+    assert line.n_points > 2 and np.ptp(np.asarray(line.points)[:, 0]) > 0.5                 # traced along +X
+    with pytest.raises(Exception):
+        load_external_case(tmp_path)                                         # no VTK folder: clear error

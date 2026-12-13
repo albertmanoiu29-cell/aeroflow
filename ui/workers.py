@@ -17,6 +17,7 @@ import threading
 import traceback
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
@@ -26,7 +27,7 @@ from core.geometry_manager import GeometryError, GeometryModel, load_geometry_fi
 from core.instant_solver import InstantSolver, SolverCancelled
 from core.openfoam_bridge import (
     CaseSettings, OpenFOAMAborted, OpenFOAMEnvironment, OpenFOAMError, OpenFOAMRunner, detect_openfoam,
-    load_openfoam_result, write_case,
+    load_external_case, load_openfoam_result, write_case,
 )
 from core.polar_generator import sweep_polar
 
@@ -146,6 +147,22 @@ class LoadGeometryWorker(BaseWorker):
 
     def work(self) -> Any:
         return load_geometry_file(self.path, progress=self.report)
+
+
+class OpenCaseWorker(BaseWorker):
+    """Open the results of an OpenFOAM case folder. Result: ``(GeometryModel, SolverResult)``."""
+
+    title = "Open OpenFOAM results"
+
+    def __init__(self, case_dir: str) -> None:
+        super().__init__()
+        self.case_dir = case_dir
+
+    def work(self) -> Any:
+        self.report(0.1, "Reading the OpenFOAM results")
+        out = load_external_case(Path(self.case_dir))
+        self.report(1.0, "Results loaded")
+        return out
 
 
 class RepairWorker(BaseWorker):
